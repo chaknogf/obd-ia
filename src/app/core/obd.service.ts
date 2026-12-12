@@ -205,7 +205,13 @@ export class ObdService {
       const raw = localStorage.getItem('obd-config');
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<ConnectionConfig>;
-        return { ...DEFAULT_CONFIG, ...parsed, transport: 'websocket' };
+        const merged = { ...DEFAULT_CONFIG, ...parsed, transport: 'websocket' as const };
+        // If running locally and config still points to the old non-bridge OBD IP, prefer localhost bridge.
+        const isLocal = typeof location !== 'undefined' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+        if (isLocal && (!merged.wsUrl || merged.wsUrl === 'ws://192.168.0.10:8080')) {
+          merged.wsUrl = DEFAULT_CONFIG.wsUrl;
+        }
+        return merged;
       }
     } catch {
       /* ignore */
