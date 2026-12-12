@@ -17,12 +17,22 @@ export class WebSocketTransport implements Transport {
 
   connect(url: string): Promise<void> {
     return new Promise((resolve, reject) => {
+      const isSecurePage = typeof location !== 'undefined' && location.protocol === 'https:';
+      const isInsecureWs = url.startsWith('ws://');
+      if (isSecurePage && isInsecureWs) {
+        reject(
+          new Error(
+            `El navegador bloquea ws:// desde una página HTTPS (mixed content). Abre la app por HTTP local o usa wss://. URL: ${url}`,
+          ),
+        );
+        return;
+      }
       try {
         const ws = new WebSocket(url);
         this.ws = ws;
         const to = setTimeout(() => {
-          ws.close();
-          reject(new Error('Tiempo de espera al conectar con el bridge'));
+          try { ws.close(); } catch { /* ignore */ }
+          reject(new Error(`Tiempo de espera al conectar con el bridge (${url}). Verifica que el bridge esté encendido y la IP/puerto sean correctos.`));
         }, 5000);
         ws.onopen = () => {
           clearTimeout(to);
@@ -30,7 +40,7 @@ export class WebSocketTransport implements Transport {
         };
         ws.onerror = () => {
           clearTimeout(to);
-          reject(new Error('No se pudo conectar al bridge WebSocket'));
+          reject(new Error(`No se pudo conectar al bridge WebSocket (${url}). Verifica que el bridge esté corriendo, que la URL sea correcta y que el dispositivo esté en la misma red.`));
         };
         ws.onclose = () => {
           this.failPending(new Error('Conexión cerrada'));
@@ -38,7 +48,8 @@ export class WebSocketTransport implements Transport {
         };
         ws.onmessage = (ev) => this.handleMessage(String(ev.data));
       } catch (e) {
-        reject(e instanceof Error ? e : new Error('Error al crear WebSocket'));
+        const msg = e instanceof Error ? e.message : 'Error al crear WebSocket';
+        reject(new Error(`${msg} (${url})`));
       }
     });
   }
