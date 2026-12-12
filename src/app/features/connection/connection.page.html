@@ -88,7 +88,7 @@
       <ul class="notice-list">
         <li><strong>Solo datos reales:</strong> esta app no usa simulador. Muestra únicamente lo que responde tu OBD.</li>
         <li>Conecta el iPhone al WiFi del Kingbolen. Esa red normalmente <strong>no tiene internet</strong>.</li>
-        <li>El <strong>bridge</strong> debe ejecutarse en un dispositivo en la misma red del OBD y ser alcanzable desde el iPhone (p. ej. laptop/Raspberry Pi en la red del OBD). El bridge usa la IP/puerto OBD configurados arriba (por defecto 192.168.0.10:35000).</li>
+        <li>El <strong>bridge</strong> debe ejecutarse en un dispositivo en la misma red del OBD y ser alcanzable desde el iPhone (p. ej. laptop/Raspberry Pi en la red del OBD). La IP/puerto del OBD se configuran en el bridge (<span class="mono">OBD_HOST</span>/<span class="mono">OBD_PORT</span>, por defecto 192.168.0.10:35000).</li>
         <li>Si abres la web desde HTTPS (Vercel) y el bridge es <span class="mono">ws://</span> (inseguro), el navegador puede bloquearlo (mixed content). Para uso real, sirve la web en la red local (HTTP) o usa <span class="mono">wss://</span>.</li>
       </ul>
     </div>
