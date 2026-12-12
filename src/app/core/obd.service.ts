@@ -6,7 +6,7 @@ import {
   PidReading,
   Transport,
 } from './obd.models';
-import { DASHBOARD_PIDS, OBD_PIDS, parseDtcResponse, parsePidResponse, parseVoltage, PID_BY_CODE } from './obd-pids';
+import { DASHBOARD_PIDS, parseDtcResponse, parsePidResponse, parseVoltage, PID_BY_CODE } from './obd-pids';
 import { createTransport } from './transport';
 
 const DEFAULT_CONFIG: ConnectionConfig = {
@@ -35,6 +35,8 @@ export class ObdService {
     const r = this.readings();
     return DASHBOARD_PIDS.map((pid) => r[pid]).filter((x): x is PidReading => !!x);
   });
+
+  readonly hasRealData = computed(() => Object.keys(this.readings()).length > 0);
 
   private transport: Transport | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;

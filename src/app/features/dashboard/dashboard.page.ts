@@ -52,4 +52,16 @@ export class DashboardPage {
   trackDtc(_i: number, d: { code: string }) {
     return d.code;
   }
+
+  gearLabel(value: number | null | undefined): string {
+    if (value === null || value === undefined) return '--';
+    const v = Math.round(value);
+    if (v === 0) return 'N';
+    if (v >= 1 && v <= 8) return String(v);
+    if (v === 121) return 'P';
+    if (v === 125) return 'N';
+    if (v === 126) return 'R';
+    if (v === 127) return 'D';
+    return String(v);
+  }
 }

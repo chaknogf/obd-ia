@@ -85,69 +85,301 @@ export const OBD_PIDS: ObdPidDef[] = [
     bytes: 2,
     parse: ([a, b]) => (a * 256 + b) / 100,
   },
+  {
+    pid: '0106',
+    name: 'Ajuste combustible corto B1',
+    shortName: 'STFT B1',
+    unit: '%',
+    min: -100,
+    max: 100,
+    bytes: 1,
+    parse: ([a]) => ((a - 128) * 100) / 128,
+  },
+  {
+    pid: '0107',
+    name: 'Ajuste combustible largo B1',
+    shortName: 'LTFT B1',
+    unit: '%',
+    min: -100,
+    max: 100,
+    bytes: 1,
+    parse: ([a]) => ((a - 128) * 100) / 128,
+  },
+  {
+    pid: '010B',
+    name: 'Presión manifold',
+    shortName: 'MAP',
+    unit: 'kPa',
+    min: 0,
+    max: 255,
+    bytes: 1,
+    parse: ([a]) => a,
+  },
+  {
+    pid: '010E',
+    name: 'Avance de encendido',
+    shortName: 'Avance',
+    unit: '°',
+    min: -64,
+    max: 64,
+    bytes: 1,
+    parse: ([a]) => a / 2 - 64,
+  },
+  {
+    pid: '011F',
+    name: 'Tiempo motor encendido',
+    shortName: 'Tiempo',
+    unit: 's',
+    min: 0,
+    max: 65535,
+    bytes: 2,
+    parse: ([a, b]) => a * 256 + b,
+  },
+  {
+    pid: '0142',
+    name: 'Voltaje módulo control',
+    shortName: 'Voltaje ECU',
+    unit: 'V',
+    min: 0,
+    max: 16,
+    bytes: 2,
+    parse: ([a, b]) => (a * 256 + b) / 1000,
+  },
+  {
+    pid: '015C',
+    name: 'Temp. aceite motor',
+    shortName: 'Aceite',
+    unit: '°C',
+    min: -40,
+    max: 210,
+    bytes: 1,
+    parse: ([a]) => a - 40,
+  },
+  // Transmission / drivetrain related (standard where supported)
+  {
+    pid: '01A4',
+    name: 'Marcha actual (transmisión)',
+    shortName: 'Marcha',
+    unit: '',
+    min: 0,
+    max: 16,
+    bytes: 4,
+    parse: (bytes) => {
+      // Per SAE J1979-DA: payload is ratio/support + gear. Many cars return 1 data byte in simplified form.
+      // Common ELM layout: A=support/ratio hi, B=ratio lo, C=gear. But varies.
+      // If 4 bytes: D (last) often gear; if 1 byte: A is gear.
+      const b = bytes.length >= 4 ? bytes[3] : bytes[bytes.length - 1];
+      return b;
+    },
+  },
+  {
+    pid: '010C', // keep unique by pid in map; will be deduped below
+    name: 'RPM del motor',
+    shortName: 'RPM',
+    unit: 'rpm',
+    min: 0,
+    max: 8000,
+    bytes: 2,
+    parse: ([a, b]) => (a * 256 + b) / 4,
+  },
 ];
 
-export const PID_BY_CODE = new Map(OBD_PIDS.map((p) => [p.pid, p]));
+// Deduplicate by pid while preserving first occurrence
+const seen = new Set<string>();
+export const OBD_PIDS_UNIQUE: ObdPidDef[] = [];
+for (const p of OBD_PIDS) {
+  if (seen.has(p.pid)) continue;
+  seen.add(p.pid);
+  OBD_PIDS_UNIQUE.push(p);
+}
 
-/** PIDs shown on the main dashboard gauges (in order). */
-export const DASHBOARD_PIDS = ['010C', '010D', '0105', '0104', '0111', '012F'];
+export const PID_BY_CODE = new Map(OBD_PIDS_UNIQUE.map((p) => [p.pid, p]));
 
+/** PIDs shown on the main dashboard (in order). */
+export const DASHBOARD_PIDS = [
+  '010C', // RPM
+  '010D', // speed
+  '0105', // coolant
+  '0110', // MAF
+  '0104', // load
+  '0111', // throttle
+  '010B', // MAP
+  '010F', // intake temp
+  '015C', // oil temp
+  '0142', // module voltage
+  '012F', // fuel
+  '0106', // STFT
+  '0107', // LTFT
+  '010E', // timing
+  '011F', // run time
+  '01A4', // gear
+];
+
+function normalize(raw: string): string {
+  return raw
+    .replace(/SEARCHING\.{0,3}/gi, '')
+    .replace(/STOPPED/gi, '')
+    .replace(/\r/g, '\n')
+    .replace(/>/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
+function hexBytes(text: string): number[] {
+  return text
+    .trim()
+    .split(/\s+/)
+    .filter((t) => /^[0-9A-F]{2}$/.test(t))
+    .map((t) => parseInt(t, 16));
+}
+
+/**
+ * Convert a CAN response line to a list of byte values.
+ * Handles both spaced ("7E8 06 41 0C 0B B8") and compact ("7E806410C0BB8") forms.
+ * For compact CAN frames with 3-char header (7E8/7E9/7EA/7EB/7DF), strips header first.
+ */
+function lineToBytes(line: string): number[] {
+  const spaced = hexBytes(line);
+  if (spaced.length >= 3) return spaced;
+
+  const compact = line.replace(/\s+/g, '');
+  if (!/^[0-9A-F]+$/.test(compact)) return [];
+  // CAN header is 3 hex chars (e.g. 7E8). If length is odd, likely header+bytes.
+  let hex = compact;
+  if (hex.length % 2 !== 0) {
+    // try strip 3-char CAN header
+    if (/^(7E[0-9A-F]|7DF)/.test(hex)) {
+      hex = hex.substring(3);
+    } else {
+      hex = hex.substring(1); // fallback
+    }
+  } else {
+    // even length: could be "7E806410C0BB8" (12 chars, even) but first 3 are header => misaligned.
+    // Detect CAN header: starts with 7E/7DF and treating as header+payload makes sense.
+    if (/^(7E[0-9A-F]|7DF)/.test(hex)) {
+      const maybe = hex.substring(3); // drop 3-char header
+      if (maybe.length % 2 === 0 && maybe.length >= 4) {
+        hex = maybe;
+      }
+    }
+  }
+  const out: number[] = [];
+  for (let i = 0; i + 1 < hex.length; i += 2) {
+    const n = parseInt(hex.substring(i, i + 2), 16);
+    if (Number.isFinite(n)) out.push(n);
+  }
+  return out;
+}
+
+/**
+ * Extract payload bytes for a Mode 01 PID response.
+ * Handles:
+ *  - "41 0C 1A F8" (space separated)
+ *  - "7E8 06 41 0C 1A F8" (CAN with header + length)
+ *  - "7E804410C1AF8" (compact/no spaces)
+ *  - multi-line/multi-ECU responses (returns first valid)
+ */
 export function parsePidResponse(pid: string, raw: string): number | null {
   const def = PID_BY_CODE.get(pid.toUpperCase());
   if (!def) return null;
-  // Normalize: remove spaces, line breaks, '>' prompt, 'SEARCHING...', etc.
-  const clean = raw
-    .replace(/SEARCHING\.{0,3}/gi, '')
-    .replace(/>/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toUpperCase();
+  const clean = normalize(raw);
+  if (!clean || clean.includes('NO DATA') || clean.includes('CAN ERROR') || clean.includes('UNABLE TO CONNECT') || clean.includes('BUS INIT') || clean === '?') {
+    return null;
+  }
 
-  // Expect response like "41 0C 1A F8" for request "010C"
-  const mode = pid.substring(0, 2);
-  const code = pid.substring(2, 4);
-  const expected = `4${mode.charAt(1)} ${code}`.toUpperCase(); // 41 0C
-  const idx = clean.indexOf(expected);
-  if (idx === -1) return null;
-  const payload = clean
-    .substring(idx + expected.length)
-    .trim()
-    .split(' ')
-    .filter((t) => /^[0-9A-F]{1,2}$/.test(t))
-    .map((t) => parseInt(t, 16));
-  if (payload.length < def.bytes) return null;
-  const value = def.parse(payload);
-  if (!Number.isFinite(value)) return null;
-  return Math.round(value * 100) / 100;
+  const mode = pid.substring(0, 2); // "01"
+  const code = pid.substring(2, 4).toUpperCase(); // "0C"
+  const modeResp = 0x40 + parseInt(mode, 16); // 0x41
+  const pidByte = parseInt(code, 16);
+
+  const lines = clean.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    const bytes = lineToBytes(line);
+    if (bytes.length < 2) continue;
+
+    // Find "41 XX" sequence within bytes (skips CAN header/length bytes)
+    for (let i = 0; i < bytes.length - 1; i++) {
+      if (bytes[i] === modeResp && bytes[i + 1] === pidByte) {
+        const payload = bytes.slice(i + 2, i + 2 + def.bytes);
+        if (payload.length >= def.bytes) {
+          const value = def.parse(payload);
+          if (Number.isFinite(value)) return round2(value);
+        }
+      }
+    }
+
+    // Fallback: some adapters return just payload after echo in odd formats
+    const compact = line.replace(/\s+/g, '');
+    const expectedResp = `4${mode.charAt(1)}${code}`;
+    const idx = compact.indexOf(expectedResp);
+    if (idx >= 0) {
+      const rest = compact.substring(idx + 4);
+      const needed = def.bytes * 2;
+      if (rest.length >= needed) {
+        const payload: number[] = [];
+        for (let i = 0; i + 1 < Math.min(rest.length, needed + 2); i += 2) {
+          const n = parseInt(rest.substring(i, i + 2), 16);
+          if (Number.isFinite(n)) payload.push(n);
+        }
+        if (payload.length >= def.bytes) {
+          const value = def.parse(payload.slice(0, def.bytes));
+          if (Number.isFinite(value)) return round2(value);
+        }
+      }
+    }
+  }
+
+  return null;
 }
 
 export function parseDtcResponse(raw: string): string[] {
-  const clean = raw
-    .replace(/SEARCHING\.{0,3}/gi, '')
-    .replace(/>/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toUpperCase();
-  // "43 01 33 00 00 00 00" -> P0133
-  const idx = clean.indexOf('43 ');
-  if (idx === -1) return [];
-  const bytes = clean
-    .substring(idx + 3)
-    .trim()
-    .split(' ')
-    .filter((t) => /^[0-9A-F]{2}$/.test(t))
-    .map((t) => parseInt(t, 16));
+  const clean = normalize(raw);
+  if (!clean || clean.includes('NO DATA')) return [];
+  // collect all 43 frames (can be multi-line: "7E8 02 43 00" "7E9 02 43 00")
+  const lines = clean.split(/\n+/).map((l) => l.trim()).filter(Boolean);
   const codes: string[] = [];
-  for (let i = 0; i + 1 < bytes.length; i += 2) {
-    const a = bytes[i];
-    const b = bytes[i + 1];
-    if (a === 0 && b === 0) continue;
-    const type = ['P', 'C', 'B', 'U'][(a >> 6) & 0x3];
-    const d2 = ((a >> 4) & 0x3).toString(16).toUpperCase();
-    const d3 = (a & 0xf).toString(16).toUpperCase();
-    const d4 = ((b >> 4) & 0xf).toString(16).toUpperCase();
-    const d5 = (b & 0xf).toString(16).toUpperCase();
-    codes.push(`${type}${d2}${d3}${d4}${d5}`);
+  const seenCodes = new Set<string>();
+
+  for (const line of lines.length ? lines : [clean]) {
+    const compact = line.replace(/\s+/g, '');
+    // find "43" that marks mode 43 response. In CAN compact: 7E8024300 -> after header+len comes 43
+    let idx = compact.indexOf('43');
+    // make sure it's at a byte boundary and looks like mode 43 response (not random)
+    while (idx >= 0) {
+      // byte boundary = even index
+      if (idx % 2 === 0) {
+        const rest = compact.substring(idx + 2); // after 43
+        const bytes: number[] = [];
+        for (let i = 0; i + 1 < rest.length; i += 2) {
+          const b = parseInt(rest.substring(i, i + 2), 16);
+          if (Number.isFinite(b)) bytes.push(b);
+        }
+        // if only 00 or 0000... it's "no dtc"
+        const meaningful = bytes.filter((b) => b !== 0);
+        if (meaningful.length === 0) {
+          // explicit no-dtc frame
+          // continue scanning other lines
+        } else {
+          for (let i = 0; i + 1 < bytes.length; i += 2) {
+            const a = bytes[i];
+            const b = bytes[i + 1];
+            if (a === 0 && b === 0) continue;
+            const type = ['P', 'C', 'B', 'U'][(a >> 6) & 0x3];
+            const d2 = ((a >> 4) & 0x3).toString(16).toUpperCase();
+            const d3 = (a & 0xf).toString(16).toUpperCase();
+            const d4 = ((b >> 4) & 0xf).toString(16).toUpperCase();
+            const d5 = (b & 0xf).toString(16).toUpperCase();
+            const code = `${type}${d2}${d3}${d4}${d5}`;
+            if (!seenCodes.has(code)) {
+              seenCodes.add(code);
+              codes.push(code);
+            }
+          }
+        }
+        break; // handled this line
+      }
+      idx = compact.indexOf('43', idx + 1);
+    }
   }
   return codes;
 }
@@ -158,4 +390,8 @@ export function parseVoltage(raw: string): number | null {
   if (!m) return null;
   const v = parseFloat(m[1]);
   return Number.isFinite(v) ? Math.round(v * 10) / 10 : null;
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
 }

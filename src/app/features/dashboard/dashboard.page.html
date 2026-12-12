@@ -53,7 +53,7 @@
     <div class="section-head">
       <div>
         <h2 class="section-title">Lecturas en vivo</h2>
-        <p class="section-sub">PIDs principales del motor</p>
+        <p class="section-sub">Motor y transmisión (datos reales del OBD)</p>
       </div>
       @if (obd.isConnected()) {
         <span class="live-badge"><span class="live-dot" aria-hidden="true"></span>EN VIVO</span>
@@ -67,6 +67,54 @@
       <app-gauge label="Carga motor" [value]="load()" unit="%" [min]="0" [max]="100" color="#c79bff" />
       <app-gauge label="Acelerador" [value]="throttle()" unit="%" [min]="0" [max]="100" color="#5ee6b3" />
       <app-gauge label="Combustible" [value]="fuel()" unit="%" [min]="0" [max]="100" color="#ffb36e" />
+      <app-gauge label="MAF" [value]="obd.readings()['0110']?.value ?? null" unit="g/s" [min]="0" [max]="200" color="#8ad7ff" />
+      <app-gauge label="MAP" [value]="obd.readings()['010B']?.value ?? null" unit="kPa" [min]="0" [max]="255" color="#ffd08a" />
+      <app-gauge label="Temp. admisión" [value]="obd.readings()['010F']?.value ?? null" unit="°C" [min]="-40" [max]="120" color="#9fd3ff" />
+      <app-gauge label="Temp. aceite" [value]="obd.readings()['015C']?.value ?? null" unit="°C" [min]="-40" [max]="180" color="#ffb08a" />
+      <app-gauge label="STFT B1" [value]="obd.readings()['0106']?.value ?? null" unit="%" [min]="-25" [max]="25" color="#b7ffb0" />
+      <app-gauge label="LTFT B1" [value]="obd.readings()['0107']?.value ?? null" unit="%" [min]="-25" [max]="25" color="#9ff0a0" />
+      <app-gauge label="Avance" [value]="obd.readings()['010E']?.value ?? null" unit="°" [min]="-20" [max]="60" color="#f2a6ff" />
+      <app-gauge label="Voltaje ECU" [value]="obd.readings()['0142']?.value ?? null" unit="V" [min]="0" [max]="16" color="#7fffd4" />
+    </div>
+
+    <div class="card trans-card">
+      <div class="section-head trans-head">
+        <div>
+          <h3 class="section-title">Transmisión</h3>
+          <p class="section-sub">Datos disponibles por OBD estándar (si la ECU los reporta)</p>
+        </div>
+        <div class="gear-badge">
+          <span class="gear-label">Marcha</span>
+          <span class="gear-value">{{ gearLabel(obd.readings()['01A4']?.value ?? null) }}</span>
+        </div>
+      </div>
+      <div class="trans-grid">
+        <div class="trans-item">
+          <span class="trans-k">Velocidad</span>
+          <span class="trans-v mono">{{ speed() !== null ? speed() + ' km/h' : '—' }}</span>
+        </div>
+        <div class="trans-item">
+          <span class="trans-k">RPM motor</span>
+          <span class="trans-v mono">{{ rpm() !== null ? rpm() + ' rpm' : '—' }}</span>
+        </div>
+        <div class="trans-item">
+          <span class="trans-k">Carga</span>
+          <span class="trans-v mono">{{ load() !== null ? load() + ' %' : '—' }}</span>
+        </div>
+        <div class="trans-item">
+          <span class="trans-k">Acelerador</span>
+          <span class="trans-v mono">{{ throttle() !== null ? throttle() + ' %' : '—' }}</span>
+        </div>
+        <div class="trans-item">
+          <span class="trans-k">Temp. aceite</span>
+          <span class="trans-v mono">{{ obd.readings()['015C']?.value !== null ? (obd.readings()['015C']?.value + ' °C') : '—' }}</span>
+        </div>
+        <div class="trans-item">
+          <span class="trans-k">PID marcha (01A4)</span>
+          <span class="trans-v mono">{{ obd.readings()['01A4']?.value !== null ? obd.readings()['01A4']?.value : 'No soportado' }}</span>
+        </div>
+      </div>
+      <p class="trans-note">Nota: la temperatura de ATF en Kia suele ser PID específico del fabricante (no estándar). La marcha (01A4) solo aparece si el vehículo la expone por OBD-II.</p>
     </div>
   </section>
 
