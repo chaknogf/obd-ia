@@ -41,18 +41,24 @@ wss.on('connection', (ws, req) => {
   let buffer = '';
   let pendingResolve = null;
   let pendingTimer = null;
+  let queue = Promise.resolve();
 
   function send(obj) {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj));
   }
 
-  function closeTcp() {
+  function clearPending(errMsg) {
     if (pendingTimer) clearTimeout(pendingTimer);
     pendingTimer = null;
     if (pendingResolve) {
-      pendingResolve({ error: 'Conexión TCP cerrada' });
+      const resolveFn = pendingResolve;
       pendingResolve = null;
+      resolveFn({ error: errMsg });
     }
+  }
+
+  function closeTcp() {
+    clearPending('Conexión TCP cerrada');
     if (tcp) {
       tcp.destroy();
       tcp = null;
@@ -65,6 +71,7 @@ wss.on('connection', (ws, req) => {
       if (tcp && !tcp.destroyed) return resolve(tcp);
       const socket = net.createConnection({ host: OBD_HOST, port: OBD_PORT }, () => {
         tcp = socket;
+        buffer = '';
         console.log(`[bridge] TCP connected to ${OBD_HOST}:${OBD_PORT}`);
         send({ type: 'status', message: `TCP conectado a ${OBD_HOST}:${OBD_PORT}` });
         resolve(tcp);
@@ -86,16 +93,13 @@ wss.on('connection', (ws, req) => {
             pendingResolve = null;
             resolveFn({ data: complete });
           }
+          // if no pending, leftover prompt/data is kept drained (buffer already trimmed)
         }
       });
       socket.on('error', (err) => {
         console.error('[bridge] TCP error:', err.message);
         if (pendingResolve) {
-          if (pendingTimer) clearTimeout(pendingTimer);
-          const resolveFn = pendingResolve;
-          pendingResolve = null;
-          pendingTimer = null;
-          resolveFn({ error: err.message });
+          clearPending(err.message);
         } else {
           send({ type: 'error', message: err.message });
         }
@@ -103,12 +107,51 @@ wss.on('connection', (ws, req) => {
       });
       socket.on('close', () => {
         console.log('[bridge] TCP closed');
-        closeTcp();
+        const hadPending = !!pendingResolve;
+        clearPending('Conexión TCP cerrada');
+        if (tcp === socket) tcp = null;
+        buffer = '';
+        if (!hadPending) {
+          // nothing
+        }
       });
     });
   }
 
-  ws.on('message', async (raw) => {
+  async function handleCmd(cmd) {
+    const socket = await ensureTcp();
+    // If a stale pending exists (shouldn't with queue), clear it.
+    if (pendingResolve) {
+      clearPending('Comando anterior cancelado');
+    }
+    // Drain any stray buffered prompt before sending.
+    buffer = buffer.replace(/>/g, '').trim();
+    // Give the adapter a small breather for ATZ.
+    const isReset = /^ATZ/i.test(cmd);
+    const isProtocol = /^ATSP/i.test(cmd);
+    const timeoutMs = isReset ? 6000 : isProtocol ? 6000 : 5000;
+
+    const result = await new Promise((resolve) => {
+      pendingResolve = resolve;
+      pendingTimer = setTimeout(() => {
+        pendingResolve = null;
+        pendingTimer = null;
+        resolve({ error: `Timeout esperando respuesta del OBD para "${cmd}"` });
+      }, timeoutMs);
+      console.log(`[bridge] -> ${cmd}`);
+      socket.write(cmd + '\r');
+    });
+
+    // After ATZ the adapter resets; give it a moment and clear junk.
+    if (isReset) {
+      await new Promise((r) => setTimeout(r, 1200));
+      buffer = '';
+    }
+
+    return result;
+  }
+
+  ws.on('message', (raw) => {
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -122,26 +165,28 @@ wss.on('connection', (ws, req) => {
     }
     const cmd = msg.cmd.trim();
     if (!cmd) return;
-    try {
-      const socket = await ensureTcp();
-      if (pendingResolve) {
-        send({ type: 'error', message: 'Comando anterior en curso' });
-        return;
-      }
-      const result = await new Promise((resolve) => {
-        pendingResolve = resolve;
-        pendingTimer = setTimeout(() => {
-          pendingResolve = null;
-          pendingTimer = null;
-          resolve({ error: 'Timeout esperando respuesta del OBD' });
-        }, 5000);
-        socket.write(cmd + '\r');
+
+    // Serialize commands to avoid "comando anterior en curso".
+    queue = queue
+      .then(async () => {
+        try {
+          const result = await handleCmd(cmd);
+          if (result.error) {
+            console.log(`[bridge] <- error: ${result.error}`);
+            send({ type: 'error', message: result.error });
+          } else {
+            console.log(`[bridge] <- ${String(result.data).slice(0, 120)}`);
+            send({ type: 'resp', data: result.data });
+          }
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          console.log(`[bridge] <- exception: ${message}`);
+          send({ type: 'error', message });
+        }
+      })
+      .catch((err) => {
+        console.error('[bridge] queue error:', err);
       });
-      if (result.error) send({ type: 'error', message: result.error });
-      else send({ type: 'resp', data: result.data });
-    } catch (err) {
-      send({ type: 'error', message: err instanceof Error ? err.message : String(err) });
-    }
   });
 
   ws.on('close', () => {

@@ -121,15 +121,68 @@ export class ObdService {
 
   private async initializeElm(): Promise<void> {
     const t = this.transport!;
-    // Basic ELM327 init sequence. Errors are non-fatal individually.
-    const initCmds = ['ATZ', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP0'];
-    for (const cmd of initCmds) {
+    // Kia Soul 2010 (US) is typically ISO 9141-2 / KWP; some are CAN.
+    // We try protocol auto first, then KWP fast, then ISO 9141-2.
+    const base = ['ATZ', 'ATE0', 'ATL0', 'ATS0', 'ATH1', 'ATST64', 'ATAL'];
+    for (const cmd of base) {
       try {
         const res = await t.send(cmd);
         this.appendLog(`${cmd} -> ${res}`);
       } catch (e) {
         this.appendLog(`${cmd} (aviso): ${toMsg(e)}`);
       }
+    }
+
+    const protocolAttempts: { name: string; cmds: string[] }[] = [
+      { name: 'AUTO', cmds: ['ATSP0'] },
+      { name: 'KWP2000 fast (Kia Soul 2010 común)', cmds: ['ATSP6'] },
+      { name: 'ISO 9141-2', cmds: ['ATSP3'] },
+    ];
+
+    let connectedProto = false;
+    for (const attempt of protocolAttempts) {
+      for (const cmd of attempt.cmds) {
+        try {
+          const res = await t.send(cmd);
+          this.appendLog(`${cmd} -> ${res}`);
+        } catch (e) {
+          this.appendLog(`${cmd} (aviso): ${toMsg(e)}`);
+        }
+      }
+      try {
+        const r = await t.send('0100');
+        this.appendLog(`0100 (${attempt.name}) -> ${r}`);
+        const upper = r.toUpperCase();
+        if (upper.includes('41 00') || upper.includes('4100')) {
+          connectedProto = true;
+          break;
+        }
+        if (upper.includes('CAN ERROR') || upper.includes('UNABLE TO CONNECT') || upper.includes('BUS INIT')) {
+          this.appendLog(`Protocolo ${attempt.name} no respondió, probando siguiente...`);
+          continue;
+        }
+        // Got some other response (NO DATA etc) - still consider link alive but try next if clearly bad
+        if (upper.includes('NO DATA')) {
+          this.appendLog(`Protocolo ${attempt.name} sin datos, probando siguiente...`);
+          continue;
+        }
+        connectedProto = true;
+        break;
+      } catch (e) {
+        this.appendLog(`0100 (${attempt.name}) error: ${toMsg(e)}`);
+      }
+    }
+
+    // show detected protocol
+    try {
+      const dp = await t.send('ATDPN');
+      this.appendLog(`ATDPN -> ${dp}`);
+    } catch (e) {
+      this.appendLog(`ATDPN (aviso): ${toMsg(e)}`);
+    }
+
+    if (!connectedProto) {
+      this.appendLog('Aviso: no se confirmó protocolo OBD. Verifica contacto ON, adaptador y puerto.');
     }
   }
 

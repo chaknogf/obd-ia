@@ -14,6 +14,7 @@ export class WebSocketTransport implements Transport {
     reject: (e: Error) => void;
     timer: ReturnType<typeof setTimeout>;
   } | null = null;
+  private queue: Promise<unknown> = Promise.resolve();
 
   connect(url: string): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -63,17 +64,32 @@ export class WebSocketTransport implements Transport {
   }
 
   send(command: string): Promise<string> {
+    const run = () => this.sendNow(command);
+    const p = this.queue.then(run, run);
+    // keep queue chain alive even after errors
+    this.queue = p.then(() => undefined, () => undefined);
+    return p;
+  }
+
+  private sendNow(command: string): Promise<string> {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return Promise.reject(new Error('Bridge no conectado'));
     }
+    // Clear any stale pending (should not happen because of queue)
     if (this.pending) {
-      return Promise.reject(new Error('Comando en curso'));
+      this.failPending(new Error('Comando anterior cancelado'));
     }
+    const cmd = command.trim().toUpperCase();
+    const isReset = cmd === 'ATZ';
+    const isProto = cmd.startsWith('ATSP') || cmd === '0100' || cmd.startsWith('AT');
+    const timeoutMs = isReset ? 10000 : isProto ? 8000 : 6000;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.pending = null;
-        reject(new Error('Tiempo de espera de respuesta OBD'));
-      }, 4000);
+        if (this.pending) {
+          this.pending = null;
+          reject(new Error(`Tiempo de espera de respuesta OBD (${cmd})`));
+        }
+      }, timeoutMs);
       this.pending = { resolve, reject, timer };
       this.ws!.send(JSON.stringify({ type: 'cmd', cmd: command }));
     });
