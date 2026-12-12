@@ -2,7 +2,6 @@ import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ObdService } from '../../core/obd.service';
-import { TransportKind } from '../../core/obd.models';
 
 @Component({
   selector: 'app-connection-page',
@@ -15,7 +14,6 @@ export class ConnectionPage {
   readonly obd = inject(ObdService);
 
   // local editable copy
-  transport = signal<TransportKind>(this.obd.config().transport);
   wsUrl = signal(this.obd.config().wsUrl);
   obdHost = signal(this.obd.config().obdHost);
   obdPort = signal(this.obd.config().obdPort);
@@ -26,7 +24,7 @@ export class ConnectionPage {
     const port = Number(this.obdPort());
     const poll = Number(this.pollIntervalMs());
     this.obd.updateConfig({
-      transport: this.transport(),
+      transport: 'websocket',
       wsUrl: this.wsUrl().trim(),
       obdHost: this.obdHost().trim(),
       obdPort: Number.isFinite(port) && port > 0 ? port : 35000,
@@ -43,15 +41,5 @@ export class ConnectionPage {
 
   async disconnect(): Promise<void> {
     await this.obd.disconnect();
-  }
-
-  useDemo(): void {
-    this.transport.set('demo');
-    this.save();
-  }
-
-  useBridge(): void {
-    this.transport.set('websocket');
-    this.save();
   }
 }

@@ -27,9 +27,7 @@ export class DashboardPage {
     return `Actualizado ${d.toLocaleTimeString()}`;
   });
 
-  readonly modeLabel = computed(() =>
-    this.obd.config().transport === 'demo' ? 'Modo demo' : 'Bridge WebSocket',
-  );
+  readonly modeLabel = computed(() => 'OBD real (bridge)');
 
   async toggleConnection(): Promise<void> {
     if (this.obd.isConnected() || this.obd.isConnecting()) {

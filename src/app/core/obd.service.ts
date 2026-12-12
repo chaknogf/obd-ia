@@ -10,7 +10,7 @@ import { DASHBOARD_PIDS, OBD_PIDS, parseDtcResponse, parsePidResponse, parseVolt
 import { createTransport } from './transport';
 
 const DEFAULT_CONFIG: ConnectionConfig = {
-  transport: 'demo',
+  transport: 'websocket',
   wsUrl: 'ws://192.168.0.10:8080',
   obdHost: '192.168.0.10',
   obdPort: 35000,
@@ -45,13 +45,12 @@ export class ObdService {
     const cfg = this.config();
     this.error.set(null);
     this.state.set('connecting');
-    this.appendLog(`Conectando (${cfg.transport})...`);
+    this.appendLog(`Conectando al bridge ${cfg.wsUrl}...`);
 
-    const transport = createTransport(cfg.transport);
+    const transport = createTransport();
     this.transport = transport;
     try {
-      const target = cfg.transport === 'websocket' ? cfg.wsUrl : 'demo';
-      await transport.connect(target);
+      await transport.connect(cfg.wsUrl);
       this.appendLog('Enlace establecido. Inicializando ELM327...');
       await this.initializeElm();
       this.state.set('connected');
@@ -204,7 +203,10 @@ export class ObdService {
   private loadConfig(): ConnectionConfig {
     try {
       const raw = localStorage.getItem('obd-config');
-      if (raw) return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<ConnectionConfig>;
+        return { ...DEFAULT_CONFIG, ...parsed, transport: 'websocket' };
+      }
     } catch {
       /* ignore */
     }

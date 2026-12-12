@@ -7,10 +7,9 @@ App web (Angular, mobile-first) para leer datos OBD-II de un adaptador **ELM327 
 Los adaptadores OBD **WiFi** exponen un socket **TCP raw** (típico `192.168.0.10:35000`).  
 Los navegadores **no pueden abrir TCP raw** (solo HTTP/WebSocket). Por eso:
 
-- **Modo Demo (funciona en Vercel):** simula datos del vehículo para probar la UI en cualquier dispositivo.
-- **Modo Real (requiere bridge):** la web habla por **WebSocket** a un *bridge* local (`bridge/`) que corre en la misma red que el OBD y reenvía los comandos al socket TCP del ELM327.
+- **Modo Real (requiere bridge):** la web habla por **WebSocket** a un *bridge* local (`bridge/`) que corre en la misma red que el OBD y reenvía los comandos al socket TCP del ELM327. La app **no usa simulador**: solo muestra respuestas reales del OBD.
 
-> Además, cuando el iPhone está conectado al WiFi del OBD normalmente **no hay internet**, por lo que no podrá cargar la app desde Vercel en ese momento. Solución práctica: abre la web antes (con internet), **“Añadir a pantalla de inicio”** (PWA) para tenerla a mano, y usa el **bridge** en tu red local para la conexión real. (Para offline completo haría falta service worker; el modo demo/real depende de la red del OBD.)
+> Cuando el iPhone está conectado al WiFi del OBD normalmente **no hay internet**. Abre la web antes (con internet) y/o sírvela en la red local junto al bridge. Si sirves la web por HTTPS (Vercel) y el bridge es `ws://` local, el navegador puede bloquearlo por mixed content; para uso real lo más fiable es HTTP local o `wss://`.
 
 ## Requisitos
 
@@ -40,7 +39,7 @@ El repo incluye `vercel.json` (SPA rewrite a `index.html`).
 - Build command: `pnpm run build`
 - Output directory: `dist/obd-ia/browser`
 
-En Vercel funcionará el **modo Demo**. El modo real solo funciona cuando el navegador puede alcanzar el **bridge WebSocket** en tu red local.
+El despliegue en Vercel sirve la UI. La conexión real solo funciona cuando el navegador puede alcanzar el **bridge WebSocket** en tu red local (misma red del OBD).
 
 ## Bridge (conexión real al OBD WiFi)
 
@@ -58,7 +57,7 @@ Variables de entorno (opcionales):
 - `OBD_HOST` (default `192.168.0.10`) — IP del adaptador WiFi.
 - `OBD_PORT` (default `35000`) — puerto TCP del adaptador.
 
-Luego en la app, en **Conexión**, elige “Bridge WebSocket” y pon la URL, por ejemplo `ws://192.168.0.10:8080` (o la IP del equipo donde corre el bridge).
+Luego en la app, en **Conexión**, pon la URL del bridge, por ejemplo `ws://192.168.0.10:8080` (o la IP del equipo donde corre el bridge).
 
 ### Notas de red (iPhone + Kingbolen WiFi)
 
@@ -68,7 +67,7 @@ Luego en la app, en **Conexión**, elige “Bridge WebSocket” y pon la URL, po
 
 ## Estructura
 
-- `src/app/core/` — modelos, PIDs OBD-II, transporte (demo/ws), `ObdService`.
+- `src/app/core/` — modelos, PIDs OBD-II, transporte WebSocket, `ObdService`.
 - `src/app/features/dashboard/` — panel en tiempo real (gauges, DTCs, log).
 - `src/app/features/connection/` — configuración de conexión.
 - `src/app/shared/gauge/` — componente gauge.
@@ -77,4 +76,3 @@ Luego en la app, en **Conexión**, elige “Bridge WebSocket” y pon la URL, po
 ## PIDs incluidos (Mode 01)
 
 RPM, velocidad, temperatura refrigerante, temperatura admisión, carga motor, acelerador, nivel combustible, MAF + voltaje (ATRV) y lectura/borrado de DTCs (Mode 03/04).
-# obd-ia

@@ -1,6 +1,6 @@
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
-export type TransportKind = 'demo' | 'websocket';
+export type TransportKind = 'websocket';
 
 export interface ObdPidDef {
   pid: string; // e.g. '010C'

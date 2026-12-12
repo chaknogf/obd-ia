@@ -4,9 +4,8 @@
       <p class="eyebrow">Monitor en tiempo real</p>
       <h1 class="hero-title">Estado del vehículo</h1>
       <p class="hero-sub">
-        Lee datos OBD-II por WiFi (ELM327). En iPhone y cualquier dispositivo: usa
-        <span class="inline-pill">Demo</span> para probar, o conecta por
-        <span class="inline-pill">Bridge WebSocket</span> en tu red local.
+        Lee datos OBD-II reales de tu adaptador WiFi (ELM327/Kingbolen) mediante un
+        <span class="inline-pill">bridge WebSocket</span> en tu red local. Sin simulador: solo respuestas del vehículo.
       </p>
     </div>
     <div class="hero-actions">
@@ -141,7 +140,7 @@
 
   <p class="disclaimer">
     <strong>Nota:</strong> un OBD WiFi (ELM327) usa TCP raw, que el navegador no puede abrir directo.
-    Esta web funciona en modo <strong>Demo</strong> en Vercel, y en modo real mediante un
-    <strong>bridge WebSocket</strong> en tu red local. En iPhone, instala la app en “Añadir a pantalla de inicio” para usarla offline.
+    Esta app muestra <strong>solo datos reales</strong> del vehículo mediante un <strong>bridge WebSocket</strong> en tu red local.
+    Si el iPhone está conectado al WiFi del OBD (sin internet), abre la app ya instalada/cargada en la misma red que el bridge.
   </p>
 </div>
