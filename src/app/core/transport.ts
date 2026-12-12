@@ -21,9 +21,12 @@ export class WebSocketTransport implements Transport {
       const isSecurePage = typeof location !== 'undefined' && location.protocol === 'https:';
       const isInsecureWs = url.startsWith('ws://');
       if (isSecurePage && isInsecureWs) {
+        const origin = typeof location !== 'undefined' ? location.origin : 'HTTPS';
         reject(
           new Error(
-            `El navegador bloquea ws:// desde una página HTTPS (mixed content). Abre la app por HTTP local o usa wss://. URL: ${url}`,
+            `Página HTTPS (${origin}) + bridge ws:// = bloqueado por mixed content. ` +
+              `Abre la app servida por el propio bridge por HTTP (http://<IP-del-equipo>:8080) ` +
+              `o usa wss:// con un certificado de confianza. URL: ${url}`,
           ),
         );
         return;

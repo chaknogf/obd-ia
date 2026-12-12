@@ -9,7 +9,7 @@ Los navegadores **no pueden abrir TCP raw** (solo HTTP/WebSocket). Por eso:
 
 - **Modo Real (requiere bridge):** la web habla por **WebSocket** a un *bridge* local (`bridge/`) que corre en la misma red que el OBD y reenvía los comandos al socket TCP del ELM327. La app **no usa simulador**: solo muestra respuestas reales del OBD.
 
-> Cuando el iPhone está conectado al WiFi del OBD normalmente **no hay internet**. Abre la web antes (con internet) y/o sírvela en la red local junto al bridge. Si sirves la web por HTTPS (Vercel) y el bridge es `ws://` local, el navegador puede bloquearlo por mixed content; para uso real lo más fiable es HTTP local o `wss://`.
+> Cuando el iPhone está conectado al WiFi del OBD normalmente **no hay internet**. Por eso lo recomendado es abrir la web **servida por el propio bridge** en `http://<IP-del-equipo>:8080`, no desde Vercel. Si la abres desde Vercel (HTTPS) y el bridge es `ws://`, el navegador lo bloquea por mixed content.
 
 ## Requisitos
 
@@ -43,27 +43,56 @@ El despliegue en Vercel sirve la UI. La conexión real solo funciona cuando el n
 
 ## Bridge (conexión real al OBD WiFi)
 
-El bridge traduce WebSocket (navegador) ↔ TCP (ELM327).
+El bridge traduce WebSocket (navegador) ↔ TCP (ELM327) **y sirve la web compilada** en el mismo puerto, para que la página sea HTTP y el WebSocket sea del mismo origen.
 
 ```bash
+# 1) Compila la web (en la raíz)
+pnpm install
+pnpm build
+
+# 2) Arranca el bridge + web
 cd bridge
 pnpm install
 pnpm start
 ```
 
+Abre desde el iPhone `http://<IP-del-equipo>:8080` (el bridge imprime las IPs al arrancar). En **Conexión**, la URL del bridge se autodetecta como el mismo origen (`ws://<IP-del-equipo>:8080`).
+
 Variables de entorno (opcionales):
 
-- `BRIDGE_PORT` (default `8080`) — puerto WebSocket que consume la web.
-- `OBD_HOST` (default `192.168.0.10`) — IP del adaptador WiFi.
+- `BRIDGE_PORT` (default `8080`) — puerto HTTP + WebSocket.
+- `BRIDGE_HOST` (default `0.0.0.0`) — interfaz donde escucha.
+- `OBD_HOST` (default `192.168.0.10`) — IP del adaptador WiFi (¡no es la del bridge!).
 - `OBD_PORT` (default `35000`) — puerto TCP del adaptador.
+- `WEB_ROOT` (default `../dist/obd-ia/browser`) — web compilada que sirve.
+- `TLS_CERT` / `TLS_KEY` (opcional) — activa HTTPS + `wss://` (ver abajo).
 
-Luego en la app, en **Conexión**, pon la URL del bridge, por ejemplo `ws://192.168.0.10:8080` (o la IP del equipo donde corre el bridge).
+### Usar desde Vercel (HTTPS)
+
+Una página HTTPS **no puede** abrir `ws://` (mixed content). Dos opciones:
+
+1. **Recomendado:** no uses Vercel para el uso real. Abre la web servida por el bridge en `http://<IP-del-equipo>:8080`; funciona incluso sin internet.
+2. **Mantener Vercel:** pon el bridge en modo `wss://` con un certificado **de confianza** en el iPhone (un self-signed sin instalar la CA no sirve). Con [mkcert](https://github.com/FiloSottile/mkcert):
+
+   ```bash
+   brew install mkcert
+   mkcert -install
+   mkdir -p bridge/certs
+   # Ajusta la IP a la de TU equipo (la que imprime el bridge al arrancar)
+   mkcert -cert-file bridge/certs/local.pem -key-file bridge/certs/local-key.pem \
+     192.168.0.13 localhost
+   # En el iPhone instala $(mkcert -CAROOT)/rootCA.pem y actívalo en
+   # Ajustes > General > Información > Ajustes de confianza de certificados.
+   TLS_CERT=bridge/certs/local.pem TLS_KEY=bridge/certs/local-key.pem pnpm --dir bridge start
+   ```
+
+   Luego en la app (desde Vercel) configura `wss://192.168.0.13:8080`. El certificado debe incluir la IP como SAN.
 
 ### Notas de red (iPhone + Kingbolen WiFi)
 
 1. Conecta el iPhone al WiFi del OBD (Kingbolen/ELM327).
-2. El bridge debe ejecutarse en un dispositivo que esté en esa misma red y sea alcanzable desde el iPhone (p. ej. un portátil/Raspberry Pi conectado a la red del OBD). 
-3. Por seguridad el navegador exige contexto seguro para algunas APIs; el WebSocket a una IP local (`ws://`) funciona desde una página servida por HTTP local/localhost. Si sirves la web desde HTTPS (Vercel) y el bridge es `ws://` (inseguro), el navegador puede bloquearlo (mixed content). Para uso real, lo más fiable es servir la web y el bridge en la **misma red local** (HTTP) o usar `wss://` con certificado.
+2. El bridge debe ejecutarse en un dispositivo que esté en esa misma red y sea alcanzable desde el iPhone (p. ej. un portátil/Raspberry Pi conectado a la red del OBD).
+3. Abre la web desde el bridge por HTTP (`http://<IP-del-equipo>:8080`). Así no hay mixed content y no necesitas internet. Si insistes en HTTPS (Vercel), usa `wss://` con certificado de confianza.
 
 ## Estructura
 

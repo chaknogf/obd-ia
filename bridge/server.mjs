@@ -1,5 +1,5 @@
 /**
- * OBD-IA local bridge
+ * OBD-IA local bridge + web UI server
  *
  * Problem: browsers cannot open raw TCP sockets. Kingbolen/ELM327 WiFi adapters
  * expose a TCP socket (default 192.168.0.10:35000). This tiny bridge runs on a
@@ -7,15 +7,27 @@
  *
  *   Browser (WebSocket JSON) <-> Bridge (this) <-> OBD (TCP raw)
  *
+ * It also serves the compiled Angular app (dist/obd-ia/browser) on the same
+ * port. That is the recommended setup: open http://<bridge-ip>:8080 from the
+ * phone, so the page is HTTP and the WebSocket is same-origin. No mixed content.
+ *
  * Usage:
  *   cd bridge
  *   pnpm install
  *   pnpm start
  *
  * Env vars:
- *   BRIDGE_PORT  (default 8080)   - WebSocket port the web app connects to
+ *   BRIDGE_PORT  (default 8080)   - HTTP + WebSocket port
+ *   BRIDGE_HOST  (default 0.0.0.0)- interface to bind
  *   OBD_HOST     (default 192.168.0.10)
  *   OBD_PORT     (default 35000)
+ *   WEB_ROOT     (default ../dist/obd-ia/browser) - compiled app to serve
+ *   TLS_CERT     (optional) path to certificate PEM -> serves HTTPS + wss
+ *   TLS_KEY      (optional) path to private key PEM  -> serves HTTPS + wss
+ *
+ * TLS is only needed if you open the UI from an HTTPS page (e.g. Vercel) and
+ * want it to reach this bridge (wss://). The certificate must be trusted by
+ * the device, otherwise the browser rejects the WebSocket handshake.
  *
  * WebSocket protocol (JSON):
  *   -> { "type": "cmd", "cmd": "010C" }
@@ -23,16 +35,168 @@
  *   <- { "type": "error", "message": "..." }
  *   <- { "type": "status", "message": "..." }
  */
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
-import { WebSocketServer } from 'ws';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { WebSocket, WebSocketServer } from 'ws';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const BRIDGE_PORT = Number(process.env.BRIDGE_PORT || 8080);
+const BRIDGE_HOST = process.env.BRIDGE_HOST || '0.0.0.0';
 const OBD_HOST = process.env.OBD_HOST || '192.168.0.10';
 const OBD_PORT = Number(process.env.OBD_PORT || 35000);
+const WEB_ROOT = path.resolve(
+  process.env.WEB_ROOT || path.join(__dirname, '..', 'dist', 'obd-ia', 'browser'),
+);
+const TLS_CERT = process.env.TLS_CERT ? path.resolve(process.env.TLS_CERT) : '';
+const TLS_KEY = process.env.TLS_KEY ? path.resolve(process.env.TLS_KEY) : '';
+const USE_TLS = Boolean(TLS_CERT && TLS_KEY);
 
-const wss = new WebSocketServer({ port: BRIDGE_PORT, host: '0.0.0.0' });
-console.log(`[bridge] WebSocket listening on ws://0.0.0.0:${BRIDGE_PORT}`);
-console.log(`[bridge] Will forward to OBD TCP ${OBD_HOST}:${OBD_PORT}`);
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+};
+
+async function serveStatic(req, res) {
+  const method = req.method || 'GET';
+  if (method !== 'GET' && method !== 'HEAD') {
+    res.writeHead(405, { 'content-type': 'text/plain; charset=utf-8', allow: 'GET, HEAD' });
+    res.end('Método no permitido');
+    return;
+  }
+
+  let pathname = '/';
+  try {
+    pathname = decodeURIComponent(new URL(req.url || '/', 'http://localhost').pathname);
+  } catch {
+    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('URL inválida');
+    return;
+  }
+
+  if (pathname === '/health') {
+    const body = JSON.stringify({ ok: true, obd: `${OBD_HOST}:${OBD_PORT}`, tls: USE_TLS });
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(method === 'HEAD' ? undefined : body);
+    return;
+  }
+
+  const rel = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  let filePath = path.resolve(WEB_ROOT, rel);
+  if (filePath !== WEB_ROOT && !filePath.startsWith(WEB_ROOT + path.sep)) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('Prohibido');
+    return;
+  }
+
+  let stat = null;
+  try {
+    stat = await fsp.stat(filePath);
+    if (stat.isDirectory()) {
+      filePath = path.join(filePath, 'index.html');
+      stat = await fsp.stat(filePath);
+    }
+  } catch {
+    stat = null;
+  }
+
+  // SPA fallback: unknown route without a file extension -> index.html
+  if (!stat) {
+    if (!path.extname(rel)) {
+      filePath = path.join(WEB_ROOT, 'index.html');
+      try {
+        stat = await fsp.stat(filePath);
+      } catch {
+        stat = null;
+      }
+    }
+    if (!stat) {
+      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(
+        'No se encontró la interfaz web.\n' +
+          `WEB_ROOT: ${WEB_ROOT}\n` +
+          'Compila la app con "pnpm build" en la raíz del proyecto y reinicia el bridge.\n',
+      );
+      return;
+    }
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  const hashed = /[-.][A-Za-z0-9_]{6,}\.(js|css)$/.test(path.basename(filePath));
+  res.writeHead(200, {
+    'content-type': MIME[ext] || 'application/octet-stream',
+    'content-length': stat.size,
+    'cache-control': hashed ? 'public, max-age=31536000, immutable' : 'no-cache',
+  });
+  if (method === 'HEAD') {
+    res.end();
+    return;
+  }
+  fs.createReadStream(filePath).pipe(res);
+}
+
+const requestHandler = (req, res) => {
+  serveStatic(req, res).catch((err) => {
+    console.error('[bridge] static error:', err);
+    if (!res.headersSent) {
+      res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+    }
+    res.end('Error interno');
+  });
+};
+
+const server = USE_TLS
+  ? https.createServer({ cert: fs.readFileSync(TLS_CERT), key: fs.readFileSync(TLS_KEY) }, requestHandler)
+  : http.createServer(requestHandler);
+
+const wss = new WebSocketServer({ server });
+
+function lanAddresses() {
+  const out = [];
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const iface of list || []) {
+      if (iface.family === 'IPv4' && !iface.internal) out.push(iface.address);
+    }
+  }
+  return out;
+}
+
+server.listen(BRIDGE_PORT, BRIDGE_HOST, () => {
+  const scheme = USE_TLS ? 'https' : 'http';
+  const wsScheme = USE_TLS ? 'wss' : 'ws';
+  console.log(`[bridge] UI + WebSocket escuchando en ${BRIDGE_HOST}:${BRIDGE_PORT}`);
+  console.log(`[bridge] Abre desde el teléfono: ${scheme}://<IP-de-este-equipo>:${BRIDGE_PORT}`);
+  for (const ip of lanAddresses()) {
+    console.log(`[bridge]   ${scheme}://${ip}:${BRIDGE_PORT}  (${wsScheme}://${ip}:${BRIDGE_PORT})`);
+  }
+  if (USE_TLS) {
+    console.log('[bridge] TLS activo (wss). El certificado debe ser de confianza en el dispositivo.');
+  } else {
+    console.log('[bridge] Sin TLS: úsalo desde una página HTTP (no Vercel/HTTPS) para evitar mixed content.');
+  }
+  console.log(`[bridge] UI: ${WEB_ROOT}`);
+  console.log(`[bridge] Reenviando comandos a OBD TCP ${OBD_HOST}:${OBD_PORT}`);
+});
 
 wss.on('connection', (ws, req) => {
   const peer = req.socket.remoteAddress;
@@ -44,7 +208,7 @@ wss.on('connection', (ws, req) => {
   let queue = Promise.resolve();
 
   function send(obj) {
-    if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(obj));
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
   }
 
   function clearPending(errMsg) {

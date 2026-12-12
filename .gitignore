@@ -11,6 +11,9 @@ node_modules/
 npm-debug.log
 yarn-error.log
 
+# Local TLS certs for the bridge
+bridge/certs/
+
 # IDEs and editors
 .idea/
 .project

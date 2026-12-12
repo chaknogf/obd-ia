@@ -30,7 +30,7 @@
           autocomplete="off"
           spellcheck="false"
         />
-        <span class="field-hint">Ejemplo en esta Mac: <span class="mono">ws://localhost:8080</span>. Si conectas desde el iPhone, usa la IP de esta Mac: <span class="mono">ws://192.168.0.13:8080</span>.</span>
+        <span class="field-hint">El bridge corre en tu equipo, no en el OBD. Desde el iPhone usa la IP del equipo donde corre el bridge, p. ej. <span class="mono">ws://&lt;IP-del-equipo&gt;:8080</span>. <span class="mono">192.168.0.10</span> es el adaptador OBD.</span>
       </label>
 
       <div class="field-row">
@@ -89,7 +89,8 @@
         <li><strong>Solo datos reales:</strong> esta app no usa simulador. Muestra únicamente lo que responde tu OBD.</li>
         <li>Conecta el iPhone al WiFi del Kingbolen. Esa red normalmente <strong>no tiene internet</strong>.</li>
         <li>El <strong>bridge</strong> debe ejecutarse en un dispositivo en la misma red del OBD y ser alcanzable desde el iPhone (p. ej. laptop/Raspberry Pi en la red del OBD). La IP/puerto del OBD se configuran en el bridge (<span class="mono">OBD_HOST</span>/<span class="mono">OBD_PORT</span>, por defecto 192.168.0.10:35000).</li>
-        <li>Si abres la web desde HTTPS (Vercel) y el bridge es <span class="mono">ws://</span> (inseguro), el navegador puede bloquearlo (mixed content). Para uso real, sirve la web en la red local (HTTP) o usa <span class="mono">wss://</span>.</li>
+        <li>El <strong>bridge</strong> también sirve esta web. Ábrela desde el iPhone en <span class="mono">http://&lt;IP-del-equipo&gt;:8080</span>: al ser HTTP y mismo origen, el WebSocket <span class="mono">ws://</span> funciona sin mixed content y sin internet.</li>
+        <li>Si abres la web desde HTTPS (Vercel) y el bridge es <span class="mono">ws://</span>, el navegador lo bloquea. Para usarla desde Vercel necesitas el bridge en modo <span class="mono">wss://</span> con un certificado de confianza instalado en el iPhone; lo más simple es usar la URL HTTP local del bridge.</li>
       </ul>
     </div>
   </section>

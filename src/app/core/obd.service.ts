@@ -11,11 +11,36 @@ import { createTransport } from './transport';
 
 const DEFAULT_CONFIG: ConnectionConfig = {
   transport: 'websocket',
-  wsUrl: 'ws://localhost:8080',
+  wsUrl: defaultWsUrl(),
   obdHost: '192.168.0.10',
   obdPort: 35000,
   pollIntervalMs: 800,
 };
+
+function isPrivateHost(hostname: string): boolean {
+  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]') {
+    return true;
+  }
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname)) return true;
+  const m = /^172\.(\d{1,3})\./.exec(hostname);
+  return !!m && Number(m[1]) >= 16 && Number(m[1]) <= 31;
+}
+
+/**
+ * When the bridge serves this app (private IP, not the Angular dev server on
+ * :4200), the WebSocket lives on the same origin. That keeps the page on HTTP,
+ * so ws:// is allowed and there is no mixed content.
+ */
+function defaultWsUrl(): string {
+  if (typeof location === 'undefined') return 'ws://localhost:8080';
+  const { protocol, hostname, port, host } = location;
+  const isHttp = protocol === 'http:' || protocol === 'https:';
+  if (isHttp && port !== '4200' && isPrivateHost(hostname)) {
+    return `${protocol === 'https:' ? 'wss:' : 'ws:'}//${host}`;
+  }
+  return 'ws://localhost:8080';
+}
 
 @Injectable({ providedIn: 'root' })
 export class ObdService {
@@ -266,8 +291,14 @@ export class ObdService {
         const merged = { ...DEFAULT_CONFIG, ...parsed, transport: 'websocket' as const };
         // If running locally and config still points to the old non-bridge OBD IP, prefer localhost bridge.
         const isLocal = typeof location !== 'undefined' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+        const sameOrigin = defaultWsUrl();
+        const servedByBridge =
+          typeof location !== 'undefined' && sameOrigin !== 'ws://localhost:8080' && location.port !== '4200';
         if (isLocal && (!merged.wsUrl || merged.wsUrl === 'ws://192.168.0.10:8080')) {
           merged.wsUrl = DEFAULT_CONFIG.wsUrl;
+        } else if (servedByBridge && (!merged.wsUrl || merged.wsUrl === 'ws://192.168.0.10:8080')) {
+          // The bridge serves the UI too: default to the same-origin WebSocket.
+          merged.wsUrl = sameOrigin;
         }
         return merged;
       }
