@@ -1,0 +1,147 @@
+<div class="page">
+  <section class="hero card">
+    <div class="hero-copy">
+      <p class="eyebrow">Monitor en tiempo real</p>
+      <h1 class="hero-title">Estado del vehículo</h1>
+      <p class="hero-sub">
+        Lee datos OBD-II por WiFi (ELM327). En iPhone y cualquier dispositivo: usa
+        <span class="inline-pill">Demo</span> para probar, o conecta por
+        <span class="inline-pill">Bridge WebSocket</span> en tu red local.
+      </p>
+    </div>
+    <div class="hero-actions">
+      <button
+        class="btn btn-primary connect-btn"
+        (click)="toggleConnection()"
+        [disabled]="obd.isConnecting()"
+      >
+        @if (obd.isConnecting()) {
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Conectando…</span>
+        } @else if (obd.isConnected()) {
+          <span>Desconectar</span>
+        } @else {
+          <span>Conectar</span>
+        }
+      </button>
+      <a routerLink="/conexion" class="btn btn-secondary">Configurar</a>
+    </div>
+    <div class="hero-meta">
+      <span class="meta-item">
+        <span class="meta-label">Modo</span>
+        <span class="meta-value">{{ modeLabel() }}</span>
+      </span>
+      <span class="meta-sep" aria-hidden="true"></span>
+      <span class="meta-item">
+        <span class="meta-label">Batería</span>
+        <span class="meta-value mono">{{ obd.voltage() !== null ? (obd.voltage() + ' V') : '—' }}</span>
+      </span>
+      <span class="meta-sep" aria-hidden="true"></span>
+      <span class="meta-item">
+        <span class="meta-label">Estado</span>
+        <span class="meta-value">{{ lastUpdateLabel() }}</span>
+      </span>
+    </div>
+    @if (obd.error()) {
+      <div class="error-banner" role="status" aria-live="polite">
+        <span class="error-dot" aria-hidden="true"></span>
+        <span>{{ obd.error() }}</span>
+      </div>
+    }
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <div>
+        <h2 class="section-title">Lecturas en vivo</h2>
+        <p class="section-sub">PIDs principales del motor</p>
+      </div>
+      @if (obd.isConnected()) {
+        <span class="live-badge"><span class="live-dot" aria-hidden="true"></span>EN VIVO</span>
+      }
+    </div>
+
+    <div class="gauges-grid">
+      <app-gauge label="RPM" [value]="rpm()" unit="rpm" [min]="0" [max]="8000" color="#3dd6a3" />
+      <app-gauge label="Velocidad" [value]="speed()" unit="km/h" [min]="0" [max]="220" color="#6ea8ff" />
+      <app-gauge label="Refrigerante" [value]="coolant()" unit="°C" [min]="-40" [max]="140" color="#f6c76e" />
+      <app-gauge label="Carga motor" [value]="load()" unit="%" [min]="0" [max]="100" color="#c79bff" />
+      <app-gauge label="Acelerador" [value]="throttle()" unit="%" [min]="0" [max]="100" color="#5ee6b3" />
+      <app-gauge label="Combustible" [value]="fuel()" unit="%" [min]="0" [max]="100" color="#ffb36e" />
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <div>
+        <h2 class="section-title">Códigos de falla (DTC)</h2>
+        <p class="section-sub">Diagnósticos almacenados en la ECU</p>
+      </div>
+      <div class="section-actions">
+        <button class="btn btn-secondary btn-sm" (click)="refreshDtcs()" [disabled]="!obd.isConnected()">
+          Leer
+        </button>
+        <button class="btn btn-danger btn-sm" (click)="clearDtcs()" [disabled]="!obd.isConnected() || obd.dtcs().length === 0">
+          Borrar
+        </button>
+      </div>
+    </div>
+
+    <div class="card dtc-card">
+      @if (obd.dtcs().length === 0) {
+        <div class="empty-state">
+          <div class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none">
+              <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.5"/>
+              <path d="m9 12 2 2 4-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <p class="empty-title">Sin códigos de falla</p>
+          <p class="empty-sub">
+            @if (obd.isConnected()) {
+              Pulsa “Leer” para consultar la ECU.
+            } @else {
+              Conecta el escáner para leer los DTCs.
+            }
+          </p>
+        </div>
+      } @else {
+        <ul class="dtc-list">
+          @for (dtc of obd.dtcs(); track trackDtc($index, dtc)) {
+            <li class="dtc-item">
+              <span class="dtc-code mono">{{ dtc.code }}</span>
+              <span class="dtc-desc">{{ dtc.description }}</span>
+              <span class="chip warn dtc-status">Guardado</span>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head">
+      <div>
+        <h2 class="section-title">Registro</h2>
+        <p class="section-sub">Actividad de conexión y comandos</p>
+      </div>
+    </div>
+    <div class="card log-card">
+      @if (obd.log().length === 0) {
+        <p class="log-empty">Aún no hay actividad.</p>
+      } @else {
+        <ul class="log-list" aria-label="Registro de actividad">
+          @for (entry of obd.log(); track $index) {
+            <li class="log-line mono">{{ entry }}</li>
+          }
+        </ul>
+      }
+    </div>
+  </section>
+
+  <p class="disclaimer">
+    <strong>Nota:</strong> un OBD WiFi (ELM327) usa TCP raw, que el navegador no puede abrir directo.
+    Esta web funciona en modo <strong>Demo</strong> en Vercel, y en modo real mediante un
+    <strong>bridge WebSocket</strong> en tu red local. En iPhone, instala la app en “Añadir a pantalla de inicio” para usarla offline.
+  </p>
+</div>

@@ -1,0 +1,48 @@
+<div class="app-shell">
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
+          <path d="M7 7h2v10H7zM11 4h2v16h-2zM15 9h2v6h-2z" fill="currentColor" />
+          <path d="M4 12h2M18 12h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+      </div>
+      <div class="brand-name">
+        <span class="brand-title">OBD-IA</span>
+        <span class="brand-sub">Scanner OBD-II</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <span class="chip" [class]="statusClass()">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="status-text">{{ statusLabel() }}</span>
+      </span>
+    </div>
+  </header>
+
+  <main class="main">
+    <router-outlet />
+  </main>
+
+  <nav class="bottom-nav" aria-label="Navegación principal">
+    <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }" class="nav-item">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+        <path d="M4 13.5a8 8 0 0 1 16 0" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        <path d="M12 13.5l3.5-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        <circle cx="12" cy="13.5" r="1.2" fill="currentColor" />
+        <path d="M5 18h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+      </svg>
+      <span>Panel</span>
+    </a>
+    <a routerLink="/conexion" routerLinkActive="active" class="nav-item">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" aria-hidden="true">
+        <path d="M6.5 9a5.5 5.5 0 0 1 9.9-2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        <path d="M17.5 15a5.5 5.5 0 0 1-9.9 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        <path d="M8 8l-1.5-2M8 8H5.5M16 16l1.5 2M16 16h2.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+        <path d="M9 12h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+      </svg>
+      <span>Conexión</span>
+    </a>
+  </nav>
+</div>

@@ -1,0 +1,146 @@
+<div class="page">
+  <header class="page-head">
+    <a routerLink="/" class="back-link">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+        <path d="M15 19l-7-7 7-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>Panel</span>
+    </a>
+    <p class="eyebrow">Configuración</p>
+    <h1 class="title">Conexión OBD-II</h1>
+    <p class="sub">
+      Elige cómo conectarte a tu Kingbolen ELM327 WiFi. La configuración se guarda en este dispositivo.
+    </p>
+  </header>
+
+  <section class="card block">
+    <h2 class="block-title">Modo de conexión</h2>
+    <div class="mode-grid">
+      <button
+        type="button"
+        class="mode-card"
+        [class.selected]="transport() === 'demo'"
+        (click)="useDemo()"
+        [attr.aria-pressed]="transport() === 'demo'"
+      >
+        <div class="mode-top">
+          <span class="mode-icon demo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M8 5l9 7-9 7V5z" fill="currentColor"/></svg>
+          </span>
+          <span class="mode-badge">Recomendado para probar</span>
+        </div>
+        <span class="mode-name">Modo demo</span>
+        <span class="mode-desc">Simula datos del vehículo. Funciona en Vercel y en cualquier dispositivo, sin OBD.</span>
+      </button>
+
+      <button
+        type="button"
+        class="mode-card"
+        [class.selected]="transport() === 'websocket'"
+        (click)="useBridge()"
+        [attr.aria-pressed]="transport() === 'websocket'"
+      >
+        <div class="mode-top">
+          <span class="mode-icon bridge" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M5 12h14M7 8l-3 4 3 4M17 8l3 4-3 4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="mode-badge alt">OBD real</span>
+        </div>
+        <span class="mode-name">Bridge WebSocket</span>
+        <span class="mode-desc">Conecta a un bridge en tu red local que habla TCP con el ELM327 WiFi.</span>
+      </button>
+    </div>
+  </section>
+
+  <section class="card block">
+    <h2 class="block-title">Datos del adaptador</h2>
+    <p class="block-sub">Para tu Kingbolen WiFi (ELM327) los valores típicos son IP <span class="mono">192.168.0.10</span> y puerto <span class="mono">35000</span>.</p>
+
+    <div class="form-grid">
+      <label class="field">
+        <span class="field-label">URL del bridge (WebSocket)</span>
+        <input
+          class="field-input mono"
+          type="url"
+          [ngModel]="wsUrl()"
+          (ngModelChange)="wsUrl.set($event)"
+          placeholder="ws://192.168.0.10:8080"
+          inputmode="url"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <span class="field-hint">El bridge corre en tu red local y reenvía al OBD. Solo se usa en modo “Bridge WebSocket”.</span>
+      </label>
+
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">IP del OBD (referencia)</span>
+          <input
+            class="field-input mono"
+            type="text"
+            [ngModel]="obdHost()"
+            (ngModelChange)="obdHost.set($event)"
+            placeholder="192.168.0.10"
+            inputmode="decimal"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </label>
+        <label class="field">
+          <span class="field-label">Puerto OBD</span>
+          <input
+            class="field-input mono"
+            type="number"
+            [ngModel]="obdPort()"
+            (ngModelChange)="obdPort.set($event)"
+            placeholder="35000"
+            inputmode="numeric"
+            min="1"
+          />
+        </label>
+      </div>
+
+      <label class="field field-small">
+        <span class="field-label">Intervalo de sondeo (ms)</span>
+        <input
+          class="field-input mono"
+          type="number"
+          [ngModel]="pollIntervalMs()"
+          (ngModelChange)="pollIntervalMs.set($event)"
+          min="250"
+          step="50"
+          inputmode="numeric"
+        />
+        <span class="field-hint">Tiempo entre lecturas de PIDs. 800 ms es un buen valor.</span>
+      </label>
+    </div>
+  </section>
+
+  <section class="card block notice">
+    <div class="notice-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6"/><path d="M12 7v5l3 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </div>
+    <div>
+      <h2 class="block-title">Importante (WiFi + iPhone)</h2>
+      <ul class="notice-list">
+        <li><strong>El navegador no puede abrir TCP</strong> al OBD (puerto 35000). Por eso el modo real usa un <em>bridge WebSocket</em>.</li>
+        <li>Para usar el OBD WiFi, tu iPhone debe estar conectado a la red WiFi del Kingbolen. Esa red normalmente <strong>no tiene internet</strong>.</li>
+        <li>Solución práctica: abre esta web antes (con internet), instálala en “Añadir a pantalla de inicio” (PWA), y luego conéctate al WiFi del OBD y usa el bridge local.</li>
+        <li>En Vercel el modo que funciona siempre es <strong>Demo</strong>. La conexión real requiere el bridge corriendo en la misma red que el OBD.</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="actions">
+    <button class="btn btn-primary" (click)="connect()" [disabled]="obd.isConnecting()">
+      @if (obd.isConnecting()) { Conectando… } @else { Guardar y conectar }
+    </button>
+    <button class="btn btn-secondary" (click)="save()">Guardar</button>
+    @if (obd.isConnected()) {
+      <button class="btn btn-ghost" (click)="disconnect()">Desconectar</button>
+    }
+    @if (saved()) {
+      <span class="saved-msg" role="status" aria-live="polite">Guardado</span>
+    }
+  </div>
+</div>
