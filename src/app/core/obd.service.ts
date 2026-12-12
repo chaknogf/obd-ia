@@ -133,10 +133,13 @@ export class ObdService {
       }
     }
 
+    // Kia Soul 2010: US models usually CAN 11/500 (SP6). Some markets use KWP2000 fast (SP5) or ISO 9141-2 (SP3).
     const protocolAttempts: { name: string; cmds: string[] }[] = [
       { name: 'AUTO', cmds: ['ATSP0'] },
-      { name: 'KWP2000 fast (Kia Soul 2010 común)', cmds: ['ATSP6'] },
+      { name: 'CAN 11/500 (ISO 15765-4, común US 2008+)', cmds: ['ATSP6', 'ATH1', 'ATCAF1'] },
+      { name: 'KWP2000 fast init (ISO 14230-4)', cmds: ['ATSP5'] },
       { name: 'ISO 9141-2', cmds: ['ATSP3'] },
+      { name: 'KWP2000 5-baud init', cmds: ['ATSP4'] },
     ];
 
     let connectedProto = false;
