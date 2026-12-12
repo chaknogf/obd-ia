@@ -11,7 +11,7 @@ import { createTransport } from './transport';
 
 const DEFAULT_CONFIG: ConnectionConfig = {
   transport: 'websocket',
-  wsUrl: 'ws://192.168.0.10:8080',
+  wsUrl: 'ws://localhost:8080',
   obdHost: '192.168.0.10',
   obdPort: 35000,
   pollIntervalMs: 800,

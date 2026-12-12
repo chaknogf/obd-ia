@@ -25,12 +25,12 @@
           type="url"
           [ngModel]="wsUrl()"
           (ngModelChange)="wsUrl.set($event)"
-          placeholder="ws://192.168.0.10:8080"
+          placeholder="ws://localhost:8080"
           inputmode="url"
           autocomplete="off"
           spellcheck="false"
         />
-        <span class="field-hint">Ejemplo: <span class="mono">ws://IP-DEL-EQUIPO-BRIDGE:8080</span>. El bridge debe estar encendido y en la misma red que el OBD.</span>
+        <span class="field-hint">Ejemplo en esta Mac: <span class="mono">ws://localhost:8080</span>. Si conectas desde el iPhone, usa la IP de esta Mac: <span class="mono">ws://192.168.0.13:8080</span>.</span>
       </label>
 
       <div class="field-row">
