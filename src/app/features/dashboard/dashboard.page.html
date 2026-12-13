@@ -122,7 +122,7 @@
     <div class="section-head">
       <div>
         <h2 class="section-title">Códigos de falla (DTC)</h2>
-        <p class="section-sub">Diagnósticos almacenados en la ECU</p>
+        <p class="section-sub">Almacenados, pendientes y permanentes en la ECU</p>
       </div>
       <div class="section-actions">
         <button class="btn btn-secondary btn-sm" (click)="refreshDtcs()" [disabled]="!obd.isConnected()">
@@ -158,7 +158,7 @@
             <li class="dtc-item">
               <span class="dtc-code mono">{{ dtc.code }}</span>
               <span class="dtc-desc">{{ dtc.description }}</span>
-              <span class="chip warn dtc-status">Guardado</span>
+              <span class="chip warn dtc-status">{{ dtcStatusLabel(dtc.status) }}</span>
             </li>
           }
         </ul>

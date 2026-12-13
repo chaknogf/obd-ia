@@ -332,53 +332,124 @@ export function parsePidResponse(pid: string, raw: string): number | null {
   return null;
 }
 
-export function parseDtcResponse(raw: string): string[] {
+/**
+ * Split a raw response line into per-frame payloads.
+ * Handles spaced ("7E8 06 41 0C 0A 5C") and compact ("7E806410C0A5C")
+ * forms, plus multiple concatenated CAN frames ("7E90243007E8024300").
+ * For CAN frames the 3-char header and the length byte are stripped, so each
+ * returned string starts with the OBD service byte (41/43/47/4A).
+ */
+function splitPayloadFrames(line: string): string[] {
+  const compact = line.replace(/\s+/g, '').toUpperCase();
+  if (!/^[0-9A-F]+$/.test(compact)) return [];
+  const out: string[] = [];
+  let i = 0;
+  while (i < compact.length) {
+    const rest = compact.substring(i);
+    const header = /^(7E[0-9A-F]|7DF)/.exec(rest);
+    if (header && rest.length >= 5) {
+      const len = parseInt(rest.substring(3, 5), 16);
+      // Single-frame ISO-TP responses carry a length <= 7. First frames (len > 7) are ignored here.
+      if (Number.isFinite(len) && len <= 7) {
+        const frameLen = 3 + 2 + len * 2;
+        if (rest.length >= frameLen) {
+          out.push(rest.substring(5, frameLen));
+          i += frameLen;
+          continue;
+        }
+        out.push(rest.substring(5));
+        break;
+      }
+    }
+    out.push(rest);
+    break;
+  }
+  return out;
+}
+
+/** Parse a supported-PID bitmap response (0100/0120/0140/0160/01A0). */
+export function parseSupportedBitmap(request: string, raw: string): string[] {
   const clean = normalize(raw);
-  if (!clean || clean.includes('NO DATA')) return [];
-  // collect all 43 frames (can be multi-line: "7E8 02 43 00" "7E9 02 43 00")
+  if (!clean || clean.includes('NO DATA') || clean.includes('CAN ERROR') || clean.includes('UNABLE TO CONNECT')) {
+    return [];
+  }
+  const base = parseInt(request.substring(2, 4), 16); // 0x00, 0x20, 0x40...
+  const supported: string[] = [];
   const lines = clean.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    for (const frame of splitPayloadFrames(line)) {
+      // locate "41 xx" inside the payload
+      const needle = `41${base.toString(16).toUpperCase().padStart(2, '0')}`;
+      let idx = frame.indexOf(needle);
+      while (idx >= 0) {
+        const rest = frame.substring(idx + 4);
+        if (rest.length >= 8) {
+          const bitmap = [
+            parseInt(rest.substring(0, 2), 16),
+            parseInt(rest.substring(2, 4), 16),
+            parseInt(rest.substring(4, 6), 16),
+            parseInt(rest.substring(6, 8), 16),
+          ];
+          if (bitmap.every((n) => Number.isFinite(n))) {
+            for (let bit = 0; bit < 32; bit++) {
+              const byteIdx = Math.floor(bit / 8);
+              const mask = 1 << (7 - (bit % 8));
+              if (bitmap[byteIdx] & mask) {
+                const pidNum = base + 1 + bit;
+                supported.push(`01${pidNum.toString(16).toUpperCase().padStart(2, '0')}`);
+              }
+            }
+          }
+        }
+        idx = frame.indexOf(needle, idx + 2);
+      }
+    }
+  }
+  return [...new Set(supported)];
+}
+
+/**
+ * Parse a Mode 03/07/0A DTC response.
+ * @param mode response service byte: '43' stored, '47' pending, '4A' permanent.
+ */
+export function parseDtcResponse(raw: string, mode = '43'): string[] {
+  const clean = normalize(raw);
+  if (!clean || clean.includes('NO DATA') || clean.includes('CAN ERROR') || clean.includes('UNABLE TO CONNECT')) {
+    return [];
+  }
+  const marker = mode.toUpperCase();
   const codes: string[] = [];
   const seenCodes = new Set<string>();
+  const lines = clean.split(/\n+/).map((l) => l.trim()).filter(Boolean);
 
   for (const line of lines.length ? lines : [clean]) {
-    const compact = line.replace(/\s+/g, '');
-    // find "43" that marks mode 43 response. In CAN compact: 7E8024300 -> after header+len comes 43
-    let idx = compact.indexOf('43');
-    // make sure it's at a byte boundary and looks like mode 43 response (not random)
-    while (idx >= 0) {
-      // byte boundary = even index
-      if (idx % 2 === 0) {
-        const rest = compact.substring(idx + 2); // after 43
+    for (const frame of splitPayloadFrames(line)) {
+      // find the service byte; normally at index 0 but be tolerant of stray framing
+      let idx = frame.indexOf(marker);
+      while (idx >= 0) {
+        const rest = frame.substring(idx + 2);
         const bytes: number[] = [];
         for (let i = 0; i + 1 < rest.length; i += 2) {
           const b = parseInt(rest.substring(i, i + 2), 16);
           if (Number.isFinite(b)) bytes.push(b);
         }
-        // if only 00 or 0000... it's "no dtc"
-        const meaningful = bytes.filter((b) => b !== 0);
-        if (meaningful.length === 0) {
-          // explicit no-dtc frame
-          // continue scanning other lines
-        } else {
-          for (let i = 0; i + 1 < bytes.length; i += 2) {
-            const a = bytes[i];
-            const b = bytes[i + 1];
-            if (a === 0 && b === 0) continue;
-            const type = ['P', 'C', 'B', 'U'][(a >> 6) & 0x3];
-            const d2 = ((a >> 4) & 0x3).toString(16).toUpperCase();
-            const d3 = (a & 0xf).toString(16).toUpperCase();
-            const d4 = ((b >> 4) & 0xf).toString(16).toUpperCase();
-            const d5 = (b & 0xf).toString(16).toUpperCase();
-            const code = `${type}${d2}${d3}${d4}${d5}`;
-            if (!seenCodes.has(code)) {
-              seenCodes.add(code);
-              codes.push(code);
-            }
+        for (let i = 0; i + 1 < bytes.length; i += 2) {
+          const a = bytes[i];
+          const b = bytes[i + 1];
+          if (a === 0 && b === 0) continue;
+          const type = ['P', 'C', 'B', 'U'][(a >> 6) & 0x3];
+          const d2 = ((a >> 4) & 0x3).toString(16).toUpperCase();
+          const d3 = (a & 0xf).toString(16).toUpperCase();
+          const d4 = ((b >> 4) & 0xf).toString(16).toUpperCase();
+          const d5 = (b & 0xf).toString(16).toUpperCase();
+          const code = `${type}${d2}${d3}${d4}${d5}`;
+          if (!seenCodes.has(code)) {
+            seenCodes.add(code);
+            codes.push(code);
           }
         }
-        break; // handled this line
+        idx = frame.indexOf(marker, idx + 2);
       }
-      idx = compact.indexOf('43', idx + 1);
     }
   }
   return codes;

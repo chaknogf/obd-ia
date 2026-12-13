@@ -6,8 +6,18 @@ import {
   PidReading,
   Transport,
 } from './obd.models';
-import { DASHBOARD_PIDS, parseDtcResponse, parsePidResponse, parseVoltage, PID_BY_CODE } from './obd-pids';
+import {
+  DASHBOARD_PIDS,
+  parseDtcResponse,
+  parsePidResponse,
+  parseSupportedBitmap,
+  parseVoltage,
+  PID_BY_CODE,
+} from './obd-pids';
 import { createTransport } from './transport';
+
+/** PIDs polled every cycle (fast-changing values shown on the main screen). */
+const CORE_PIDS = ['010C', '010D', '0105', '0104', '0111', '010B', '0142'];
 
 const DEFAULT_CONFIG: ConnectionConfig = {
   transport: 'websocket',
@@ -52,6 +62,8 @@ export class ObdService {
   readonly log = signal<string[]>([]);
   readonly config = signal<ConnectionConfig>(this.loadConfig());
   readonly lastUpdate = signal<number | null>(null);
+  /** PIDs the ECU reported as supported via the 0100/0120/0140... bitmaps. */
+  readonly supportedPids = signal<string[]>([]);
 
   readonly isConnected = computed(() => this.state() === 'connected');
   readonly isConnecting = computed(() => this.state() === 'connecting');
@@ -66,6 +78,7 @@ export class ObdService {
   private transport: Transport | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
+  private pollTick = 0;
 
   async connect(): Promise<void> {
     if (this.state() === 'connecting' || this.state() === 'connected') return;
@@ -116,17 +129,34 @@ export class ObdService {
 
   async readDtcs(): Promise<void> {
     if (!this.transport || !this.isConnected()) return;
-    try {
-      const raw = await this.transport.send('03');
-      this.appendLog(`DTCs <- ${raw}`);
-      const codes = parseDtcResponse(raw);
-      this.dtcs.set(
-        codes.map((code) => ({ code, status: 'stored' as const, description: describeDtc(code) })),
-      );
-      if (codes.length === 0) this.appendLog('Sin códigos de falla almacenados.');
-    } catch (e) {
-      this.appendLog(`Error leyendo DTCs: ${toMsg(e)}`);
+    const services: { mode: string; status: DtcCode['status']; label: string }[] = [
+      { mode: '03', status: 'stored', label: 'almacenados' },
+      { mode: '07', status: 'pending', label: 'pendientes' },
+      { mode: '0A', status: 'permanent', label: 'permanentes' },
+    ];
+    const priority: Record<DtcCode['status'], number> = { stored: 0, pending: 1, permanent: 2 };
+    const found = new Map<string, DtcCode>();
+
+    for (const svc of services) {
+      if (!this.transport?.isConnected()) break;
+      try {
+        const raw = await this.transport.send(svc.mode);
+        this.appendLog(`DTCs ${svc.label} (${svc.mode}) <- ${raw}`);
+        const modeByte = (0x40 + parseInt(svc.mode, 16)).toString(16).toUpperCase().padStart(2, '0');
+        for (const code of parseDtcResponse(raw, modeByte)) {
+          const prev = found.get(code);
+          if (!prev || priority[svc.status] < priority[prev.status]) {
+            found.set(code, { code, status: svc.status, description: describeDtc(code) });
+          }
+        }
+      } catch (e) {
+        this.appendLog(`Error leyendo DTCs ${svc.label}: ${toMsg(e)}`);
+      }
     }
+
+    const list = [...found.values()];
+    this.dtcs.set(list);
+    if (list.length === 0) this.appendLog('Sin códigos de falla en la ECU.');
   }
 
   async clearDtcs(): Promise<void> {
@@ -214,6 +244,38 @@ export class ObdService {
     if (!connectedProto) {
       this.appendLog('Aviso: no se confirmó protocolo OBD. Verifica contacto ON, adaptador y puerto.');
     }
+
+    await this.loadSupportedPids();
+  }
+
+  /**
+   * Query the supported-PID bitmaps so we only poll PIDs this ECU actually
+   * answers. Avoids wasting a cycle on NO DATA responses (MAF, oil temp, gear).
+   */
+  private async loadSupportedPids(): Promise<void> {
+    const t = this.transport!;
+    const ranges = ['0100', '0120', '0140', '0160', '01A0'];
+    const supported = new Set<string>();
+    let previous: string[] = [];
+
+    for (let i = 0; i < ranges.length; i++) {
+      // The next range is only valid when the previous bitmap advertises it.
+      if (i > 0 && !previous.includes(ranges[i])) break;
+      try {
+        const raw = await t.send(ranges[i]);
+        const pids = parseSupportedBitmap(ranges[i], raw);
+        previous = pids;
+        for (const p of pids) supported.add(p);
+        this.appendLog(
+          `${ranges[i]} soportados -> ${pids.length ? pids.join(' ') : 'ninguno'}`,
+        );
+      } catch (e) {
+        this.appendLog(`${ranges[i]} (aviso): ${toMsg(e)}`);
+        break;
+      }
+    }
+
+    this.supportedPids.set([...supported]);
   }
 
   private startPolling(): void {
@@ -246,7 +308,15 @@ export class ObdService {
         /* ignore */
       }
 
-      for (const pid of DASHBOARD_PIDS) {
+      const supported = this.supportedPids();
+      // If the bitmap could not be read, fall back to trying every known PID.
+      const allowed = supported.length ? new Set(supported) : new Set(DASHBOARD_PIDS);
+      // Every third cycle also refresh the slower/secondary PIDs.
+      const fullCycle = this.pollTick % 3 === 0;
+      const pids = (fullCycle ? DASHBOARD_PIDS : CORE_PIDS).filter((pid) => allowed.has(pid));
+      this.pollTick++;
+
+      for (const pid of pids) {
         if (!this.transport?.isConnected()) break;
         const def = PID_BY_CODE.get(pid);
         if (!def) continue;

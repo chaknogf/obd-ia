@@ -104,4 +104,13 @@ Una página HTTPS **no puede** abrir `ws://` (mixed content). Dos opciones:
 
 ## PIDs incluidos (Mode 01)
 
-RPM, velocidad, temperatura refrigerante, temperatura admisión, carga motor, acelerador, nivel combustible, MAF + voltaje (ATRV) y lectura/borrado de DTCs (Mode 03/04).
+RPM, velocidad, temperatura refrigerante, temperatura admisión, carga motor, acelerador, nivel combustible, MAF, MAP, ajustes de combustible (STFT/LTFT), avance, tiempo de motor, voltaje ECU, temperatura de aceite y marcha (01A4) cuando el vehículo los soporta.
+
+Al conectar, la app lee los bitmaps `0100/0120/0140/0160/01A0` y **solo sondea los PIDs que la ECU reporta como soportados**, para no perder tiempo en respuestas `NO DATA`. Los valores se actualizan en tiempo real; los PIDs secundarios se refrescan cada 3 ciclos.
+
+## DTCs
+
+- `03` — códigos almacenados
+- `07` — códigos pendientes
+- `0A` — códigos permanentes
+- `04` — borrar códigos almacenados/pendientes (el botón “Borrar”)

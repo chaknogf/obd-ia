@@ -53,6 +53,12 @@ export class DashboardPage {
     return d.code;
   }
 
+  dtcStatusLabel(status: string): string {
+    if (status === 'pending') return 'Pendiente';
+    if (status === 'permanent') return 'Permanente';
+    return 'Guardado';
+  }
+
   gearLabel(value: number | null | undefined): string {
     if (value === null || value === undefined) return '--';
     const v = Math.round(value);
