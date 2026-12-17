@@ -1,13 +1,8 @@
 import { Injectable, computed, signal } from '@angular/core';
-import {
-  ConnectionConfig,
-  ConnectionState,
-  DtcCode,
-  PidReading,
-  Transport,
-} from './obd.models';
+import { ConnectionConfig, ConnectionState, DtcCode, PidReading, Transport } from './obd.models';
 import {
   DASHBOARD_PIDS,
+  describeDtc,
   parseDtcResponse,
   parsePidResponse,
   parseSupportedBitmap,
@@ -28,7 +23,12 @@ const DEFAULT_CONFIG: ConnectionConfig = {
 };
 
 function isPrivateHost(hostname: string): boolean {
-  if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]') {
+  if (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  ) {
     return true;
   }
   if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)) return true;
@@ -80,36 +80,106 @@ export class ObdService {
   private polling = false;
   private pollTick = 0;
 
+  private bridgeCandidates(): string[] {
+    const cfgUrl = this.config().wsUrl?.trim();
+    const list: string[] = [];
+    const add = (u: string | null | undefined) => {
+      if (!u) return;
+      const v = u.trim().replace(/\/+$/, '');
+      if (!v) return;
+      // Browsers block ws:// from https pages (mixed content).
+      if (
+        typeof location !== 'undefined' &&
+        location.protocol === 'https:' &&
+        v.startsWith('ws://')
+      ) {
+        return;
+      }
+      if (!list.includes(v)) list.push(v);
+    };
+
+    const isLocalPage =
+      typeof location !== 'undefined' &&
+      (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+
+    // Prefer same-origin/default first (works when the bridge serves the app),
+    // then localhost fallbacks (common when developing with ng serve), then the
+    // manually configured URL.
+    add(defaultWsUrl());
+    if (isLocalPage) {
+      add('ws://localhost:8080');
+      add('ws://127.0.0.1:8080');
+    }
+    add(cfgUrl);
+
+    if (typeof location !== 'undefined') {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const host = location.hostname;
+      if (host && !isLocalPage) {
+        add(`${proto}//${host}:8080`);
+      }
+    }
+
+    // Last-resort local fallbacks even on non-local pages (safe no-ops if unreachable).
+    if (!isLocalPage && typeof location !== 'undefined' && location.protocol !== 'https:') {
+      add('ws://localhost:8080');
+      add('ws://127.0.0.1:8080');
+    }
+
+    return list.length > 0 ? list : ['ws://localhost:8080'];
+  }
+
   async connect(): Promise<void> {
     if (this.state() === 'connecting' || this.state() === 'connected') return;
-    const cfg = this.config();
     this.error.set(null);
     this.state.set('connecting');
-    this.appendLog(`Conectando al bridge ${cfg.wsUrl}...`);
 
-    const transport = createTransport();
-    this.transport = transport;
-    try {
-      await transport.connect(cfg.wsUrl);
-      this.appendLog('Enlace establecido. Inicializando ELM327...');
-      await this.initializeElm();
-      this.state.set('connected');
-      this.appendLog('Conectado y listo.');
-      this.startPolling();
-      // initial DTC read
-      void this.readDtcs();
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Error de conexión';
-      this.error.set(msg);
-      this.state.set('error');
-      this.appendLog(`Error: ${msg}`);
+    const candidates = this.bridgeCandidates();
+    let lastErr: unknown = null;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const url = candidates[i];
+      this.appendLog(
+        candidates.length > 1
+          ? `Conectando al bridge (${i + 1}/${candidates.length}) ${url}...`
+          : `Conectando al bridge ${url}...`,
+      );
+
+      const transport = createTransport();
+      this.transport = transport;
       try {
-        await transport.disconnect();
-      } catch {
-        /* ignore */
+        await transport.connect(url);
+        if (url !== this.config().wsUrl) {
+          this.updateConfig({ wsUrl: url });
+          this.appendLog(`Bridge detectado en ${url}`);
+        }
+        this.appendLog('Enlace establecido. Inicializando ELM327...');
+        await this.initializeElm();
+        this.state.set('connected');
+        this.appendLog('Conectado y listo.');
+        this.startPolling();
+        // initial DTC read
+        void this.readDtcs();
+        return;
+      } catch (e) {
+        lastErr = e;
+        const msg = e instanceof Error ? e.message : 'Error de conexión';
+        this.appendLog(`No se pudo conectar a ${url}: ${msg}`);
+        try {
+          await transport.disconnect();
+        } catch {
+          /* ignore */
+        }
+        this.transport = null;
+        // Mixed-content is a hard browser restriction; other ws:// candidates
+        // will fail the same way.
+        if (msg.toLowerCase().includes('mixed content')) break;
       }
-      this.transport = null;
     }
+
+    const msg = lastErr instanceof Error ? lastErr.message : 'No se pudo conectar al bridge';
+    this.error.set(msg);
+    this.state.set('error');
   }
 
   async disconnect(): Promise<void> {
@@ -142,11 +212,20 @@ export class ObdService {
       try {
         const raw = await this.transport.send(svc.mode);
         this.appendLog(`DTCs ${svc.label} (${svc.mode}) <- ${raw}`);
-        const modeByte = (0x40 + parseInt(svc.mode, 16)).toString(16).toUpperCase().padStart(2, '0');
+        const modeByte = (0x40 + parseInt(svc.mode, 16))
+          .toString(16)
+          .toUpperCase()
+          .padStart(2, '0');
         for (const code of parseDtcResponse(raw, modeByte)) {
           const prev = found.get(code);
           if (!prev || priority[svc.status] < priority[prev.status]) {
-            found.set(code, { code, status: svc.status, description: describeDtc(code) });
+            const info = describeDtc(code);
+            found.set(code, {
+              code,
+              status: svc.status,
+              description: info.description,
+              hint: info.hint,
+            });
           }
         }
       } catch (e) {
@@ -217,7 +296,11 @@ export class ObdService {
           connectedProto = true;
           break;
         }
-        if (upper.includes('CAN ERROR') || upper.includes('UNABLE TO CONNECT') || upper.includes('BUS INIT')) {
+        if (
+          upper.includes('CAN ERROR') ||
+          upper.includes('UNABLE TO CONNECT') ||
+          upper.includes('BUS INIT')
+        ) {
           this.appendLog(`Protocolo ${attempt.name} no respondió, probando siguiente...`);
           continue;
         }
@@ -242,7 +325,9 @@ export class ObdService {
     }
 
     if (!connectedProto) {
-      this.appendLog('Aviso: no se confirmó protocolo OBD. Verifica contacto ON, adaptador y puerto.');
+      this.appendLog(
+        'Aviso: no se confirmó protocolo OBD. Verifica contacto ON, adaptador y puerto.',
+      );
     }
 
     await this.loadSupportedPids();
@@ -266,9 +351,7 @@ export class ObdService {
         const pids = parseSupportedBitmap(ranges[i], raw);
         previous = pids;
         for (const p of pids) supported.add(p);
-        this.appendLog(
-          `${ranges[i]} soportados -> ${pids.length ? pids.join(' ') : 'ninguno'}`,
-        );
+        this.appendLog(`${ranges[i]} soportados -> ${pids.length ? pids.join(' ') : 'ninguno'}`);
       } catch (e) {
         this.appendLog(`${ranges[i]} (aviso): ${toMsg(e)}`);
         break;
@@ -360,10 +443,14 @@ export class ObdService {
         const parsed = JSON.parse(raw) as Partial<ConnectionConfig>;
         const merged = { ...DEFAULT_CONFIG, ...parsed, transport: 'websocket' as const };
         // If running locally and config still points to the old non-bridge OBD IP, prefer localhost bridge.
-        const isLocal = typeof location !== 'undefined' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+        const isLocal =
+          typeof location !== 'undefined' &&
+          (location.hostname === 'localhost' || location.hostname === '127.0.0.1');
         const sameOrigin = defaultWsUrl();
         const servedByBridge =
-          typeof location !== 'undefined' && sameOrigin !== 'ws://localhost:8080' && location.port !== '4200';
+          typeof location !== 'undefined' &&
+          sameOrigin !== 'ws://localhost:8080' &&
+          location.port !== '4200';
         if (isLocal && (!merged.wsUrl || merged.wsUrl === 'ws://192.168.0.10:8080')) {
           merged.wsUrl = DEFAULT_CONFIG.wsUrl;
         } else if (servedByBridge && (!merged.wsUrl || merged.wsUrl === 'ws://192.168.0.10:8080')) {
@@ -389,19 +476,4 @@ export class ObdService {
 
 function toMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
-}
-
-function describeDtc(code: string): string {
-  const map: Record<string, string> = {
-    P0100: 'Fallo circuito MAF',
-    P0133: 'Respuesta lenta sensor O2 (Banco 1, Sensor 1)',
-    P0171: 'Mezcla pobre (Banco 1)',
-    P0300: 'Fallo de encendido aleatorio/múltiple',
-    P0420: 'Eficiencia catalizador bajo umbral (Banco 1)',
-    P0442: 'Fuga pequeña sistema EVAP',
-    P0500: 'Fallo sensor velocidad vehículo',
-    P0606: 'Fallo PCM/ECM',
-    P0700: 'Fallo sistema control transmisión',
-  };
-  return map[code] ?? 'Código de diagnóstico (ver manual)';
 }

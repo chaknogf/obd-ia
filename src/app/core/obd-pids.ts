@@ -283,7 +283,14 @@ export function parsePidResponse(pid: string, raw: string): number | null {
   const def = PID_BY_CODE.get(pid.toUpperCase());
   if (!def) return null;
   const clean = normalize(raw);
-  if (!clean || clean.includes('NO DATA') || clean.includes('CAN ERROR') || clean.includes('UNABLE TO CONNECT') || clean.includes('BUS INIT') || clean === '?') {
+  if (
+    !clean ||
+    clean.includes('NO DATA') ||
+    clean.includes('CAN ERROR') ||
+    clean.includes('UNABLE TO CONNECT') ||
+    clean.includes('BUS INIT') ||
+    clean === '?'
+  ) {
     return null;
   }
 
@@ -292,7 +299,10 @@ export function parsePidResponse(pid: string, raw: string): number | null {
   const modeResp = 0x40 + parseInt(mode, 16); // 0x41
   const pidByte = parseInt(code, 16);
 
-  const lines = clean.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const lines = clean
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
   for (const line of lines) {
     const bytes = lineToBytes(line);
     if (bytes.length < 2) continue;
@@ -370,12 +380,20 @@ function splitPayloadFrames(line: string): string[] {
 /** Parse a supported-PID bitmap response (0100/0120/0140/0160/01A0). */
 export function parseSupportedBitmap(request: string, raw: string): string[] {
   const clean = normalize(raw);
-  if (!clean || clean.includes('NO DATA') || clean.includes('CAN ERROR') || clean.includes('UNABLE TO CONNECT')) {
+  if (
+    !clean ||
+    clean.includes('NO DATA') ||
+    clean.includes('CAN ERROR') ||
+    clean.includes('UNABLE TO CONNECT')
+  ) {
     return [];
   }
   const base = parseInt(request.substring(2, 4), 16); // 0x00, 0x20, 0x40...
   const supported: string[] = [];
-  const lines = clean.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const lines = clean
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
   for (const line of lines) {
     for (const frame of splitPayloadFrames(line)) {
       // locate "41 xx" inside the payload
@@ -414,16 +432,29 @@ export function parseSupportedBitmap(request: string, raw: string): string[] {
  */
 export function parseDtcResponse(raw: string, mode = '43'): string[] {
   const clean = normalize(raw);
-  if (!clean || clean.includes('NO DATA') || clean.includes('CAN ERROR') || clean.includes('UNABLE TO CONNECT')) {
+  if (
+    !clean ||
+    clean.includes('NO DATA') ||
+    clean.includes('CAN ERROR') ||
+    clean.includes('UNABLE TO CONNECT') ||
+    clean.includes('BUS INIT') ||
+    clean === '?'
+  ) {
     return [];
   }
   const marker = mode.toUpperCase();
   const codes: string[] = [];
   const seenCodes = new Set<string>();
-  const lines = clean.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+  const lines = clean
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
 
   for (const line of lines.length ? lines : [clean]) {
     for (const frame of splitPayloadFrames(line)) {
+      // Negative response: 7F <requestMode> <err>
+      if (frame.startsWith('7F')) continue;
+
       // find the service byte; normally at index 0 but be tolerant of stray framing
       let idx = frame.indexOf(marker);
       while (idx >= 0) {
@@ -433,16 +464,38 @@ export function parseDtcResponse(raw: string, mode = '43'): string[] {
           const b = parseInt(rest.substring(i, i + 2), 16);
           if (Number.isFinite(b)) bytes.push(b);
         }
-        for (let i = 0; i + 1 < bytes.length; i += 2) {
+
+        // Some ECUs include a count byte after 43/47/4A. Heuristic:
+        // if bytes[0] looks like a count and matches the number of non-zero
+        // DTC pairs in bytes[1..], skip it. Otherwise parse as raw DTC pairs.
+        let start = 0;
+        if (bytes.length >= 3 && bytes.length % 2 === 1) {
+          const count = bytes[0];
+          const tail = bytes.slice(1);
+          const tailPairs: Array<[number, number]> = [];
+          for (let i = 0; i + 1 < tail.length; i += 2) tailPairs.push([tail[i], tail[i + 1]]);
+          const nonZeroTail = tailPairs.filter(
+            ([a, b]) => !((a === 0 && b === 0) || (a === 0xff && b === 0xff)),
+          );
+          const rawPairs: Array<[number, number]> = [];
+          for (let i = 0; i + 1 < bytes.length; i += 2) rawPairs.push([bytes[i], bytes[i + 1]]);
+          const nonZeroRaw = rawPairs.filter(
+            ([a, b]) => !((a === 0 && b === 0) || (a === 0xff && b === 0xff)),
+          );
+          // Prefer count-prefixed interpretation when the count matches.
+          if (count === nonZeroTail.length && count !== nonZeroRaw.length) {
+            start = 1;
+          }
+        }
+
+        for (let i = start; i + 1 < bytes.length; i += 2) {
           const a = bytes[i];
           const b = bytes[i + 1];
           if (a === 0 && b === 0) continue;
-          const type = ['P', 'C', 'B', 'U'][(a >> 6) & 0x3];
-          const d2 = ((a >> 4) & 0x3).toString(16).toUpperCase();
-          const d3 = (a & 0xf).toString(16).toUpperCase();
-          const d4 = ((b >> 4) & 0xf).toString(16).toUpperCase();
-          const d5 = (b & 0xf).toString(16).toUpperCase();
-          const code = `${type}${d2}${d3}${d4}${d5}`;
+          // Skip padding bytes (0xFF, often used by some ECUs)
+          if (a === 0xff && b === 0xff) continue;
+          const code = decodeDtcBytes(a, b);
+          if (!code) continue;
           if (!seenCodes.has(code)) {
             seenCodes.add(code);
             codes.push(code);
@@ -453,6 +506,283 @@ export function parseDtcResponse(raw: string, mode = '43'): string[] {
     }
   }
   return codes;
+}
+
+/** Decode two DTC bytes into a SAE J2012 code like P0420. */
+export function decodeDtcBytes(a: number, b: number): string | null {
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+  if (a < 0 || a > 255 || b < 0 || b > 255) return null;
+  const type = ['P', 'C', 'B', 'U'][(a >> 6) & 0x3];
+  const d2 = ((a >> 4) & 0x3).toString(16).toUpperCase();
+  const d3 = (a & 0xf).toString(16).toUpperCase();
+  const d4 = ((b >> 4) & 0xf).toString(16).toUpperCase();
+  const d5 = (b & 0xf).toString(16).toUpperCase();
+  return `${type}${d2}${d3}${d4}${d5}`;
+}
+
+export interface DtcInfo {
+  code: string;
+  system: string;
+  standard: 'generic' | 'manufacturer';
+  description: string;
+  hint: string;
+}
+
+const DTC_DB: Record<string, { description: string; hint: string }> = {
+  P0010: {
+    description: 'Actuador de posición del árbol de levas "A" (Banco 1) — circuito',
+    hint: 'Solenoide/actuador VVT, cableado, aceite sucio o nivel bajo.',
+  },
+  P0011: {
+    description: 'Posición del árbol de levas "A" adelantada (Banco 1)',
+    hint: 'VVT atascado/adelantado: aceite, solenoide VVT, cadena de tiempo.',
+  },
+  P0030: {
+    description: 'Calentador del sensor O2 (Banco 1, Sensor 1) — circuito',
+    hint: 'Calentador del sensor O2 upstream, fusible, cableado/conector.',
+  },
+  P0100: {
+    description: 'Circuito del sensor de flujo de masa de aire (MAF)',
+    hint: 'Sensor MAF sucio/dañado, entrada de aire, cableado o conector.',
+  },
+  P0101: {
+    description: 'Rango/rendimiento del sensor MAF',
+    hint: 'MAF sucio, fuga de aire tras el MAF, filtro de aire, sensor defectuoso.',
+  },
+  P0102: {
+    description: 'Señal baja en circuito MAF',
+    hint: 'MAF desconectado/dañado, cortocircuito a tierra, cableado.',
+  },
+  P0105: {
+    description: 'Circuito sensor MAP/BARO',
+    hint: 'Sensor MAP, manguera de vacío (si aplica), cableado.',
+  },
+  P0110: {
+    description: 'Circuito sensor temperatura de aire de admisión (IAT)',
+    hint: 'Sensor IAT, conector, cableado.',
+  },
+  P0113: {
+    description: 'Señal alta en sensor IAT',
+    hint: 'Sensor IAT desconectado, circuito abierto, conector.',
+  },
+  P0115: {
+    description: 'Circuito sensor temperatura refrigerante (ECT)',
+    hint: 'Sensor ECT, termostato, cableado/conector.',
+  },
+  P0128: {
+    description: 'Termostato — temperatura de refrigerante por debajo del rango',
+    hint: 'Termostato pegado abierto, sensor ECT, nivel de refrigerante bajo.',
+  },
+  P0130: {
+    description: 'Sensor O2 (Banco 1, Sensor 1) — circuito',
+    hint: 'Sensor de oxígeno upstream, cableado, mezcla aire/combustible.',
+  },
+  P0131: {
+    description: 'Sensor O2 (B1S1) señal baja (mezcla pobre)',
+    hint: 'Fuga de vacío, sensor O2, presión de combustible baja, MAF.',
+  },
+  P0132: {
+    description: 'Sensor O2 (B1S1) señal alta (mezcla rica)',
+    hint: 'Inyectores goteando, presión combustible alta, sensor O2, EVAP.',
+  },
+  P0133: {
+    description: 'Sensor O2 (B1S1) respuesta lenta',
+    hint: 'Sensor O2 envejecido/contaminado, fuga de escape, cableado.',
+  },
+  P0134: {
+    description: 'Sensor O2 (B1S1) sin actividad detectada',
+    hint: 'Sensor O2 o su calentador, fusible, cableado/conector.',
+  },
+  P0171: {
+    description: 'Sistema demasiado pobre (Banco 1)',
+    hint: 'Fuga de vacío/admisión, MAF sucio, bomba/filtro combustible, sensor O2.',
+  },
+  P0172: {
+    description: 'Sistema demasiado rico (Banco 1)',
+    hint: 'Inyector goteando, filtro aire sucio, presión combustible alta, MAF.',
+  },
+  P0300: {
+    description: 'Fallo de encendido aleatorio/múltiple detectado',
+    hint: 'Bujías/bobinas, inyectores, fuga de vacío, compresión, combustible.',
+  },
+  P0301: {
+    description: 'Fallo de encendido en cilindro 1',
+    hint: 'Bujía/bobina/injector del cilindro 1, compresión, cableado.',
+  },
+  P0302: {
+    description: 'Fallo de encendido en cilindro 2',
+    hint: 'Bujía/bobina/injector del cilindro 2, compresión, cableado.',
+  },
+  P0303: {
+    description: 'Fallo de encendido en cilindro 3',
+    hint: 'Bujía/bobina/injector del cilindro 3, compresión, cableado.',
+  },
+  P0304: {
+    description: 'Fallo de encendido en cilindro 4',
+    hint: 'Bujía/bobina/injector del cilindro 4, compresión, cableado.',
+  },
+  P0325: {
+    description: 'Sensor de detonación (Banco 1) — circuito',
+    hint: 'Sensor de knock, arnés, ECU; a veces vibración/soporte motor.',
+  },
+  P0335: {
+    description: 'Sensor de posición del cigüeñal "A" — circuito',
+    hint: 'Sensor CKP, reluctor/rueda fónica, cableado; puede causar no arranque.',
+  },
+  P0340: {
+    description: 'Sensor de posición del árbol de levas "A" — circuito',
+    hint: 'Sensor CMP, sincronización/tiempo, cableado/conector.',
+  },
+  P0420: {
+    description: 'Eficiencia del catalizador por debajo del umbral (Banco 1)',
+    hint: 'Catalizador degradado, fugas en escape, sensor O2 trasero/ delantero.',
+  },
+  P0440: {
+    description: 'Sistema EVAP — mal funcionamiento',
+    hint: 'Tapa de combustible floja/dañada, mangueras EVAP, purga/cánister.',
+  },
+  P0442: {
+    description: 'Sistema EVAP — fuga pequeña detectada',
+    hint: 'Tapa de gasolina, manguera agrietada, válvula de purga EVAP.',
+  },
+  P0455: {
+    description: 'Sistema EVAP — fuga grande detectada',
+    hint: 'Tapa de gasolina ausente/floja, manguera EVAP desconectada.',
+  },
+  P0500: {
+    description: 'Sensor de velocidad del vehículo (VSS)',
+    hint: 'Sensor VSS, cableado, engrane/ABS, cuadro de instrumentos.',
+  },
+  P0505: {
+    description: 'Sistema control de ralentí (IAC) — mal funcionamiento',
+    hint: 'Válvula IAC, cuerpo de aceleración sucio, fuga de vacío.',
+  },
+  P0562: {
+    description: 'Voltaje del sistema bajo',
+    hint: 'Batería débil, alternador, conexiones/cables de batería, tierra.',
+  },
+  P0563: {
+    description: 'Voltaje del sistema alto',
+    hint: 'Regulador/alternador sobrecargando, conexión de batería.',
+  },
+  P0606: {
+    description: 'PCM/ECM — error de procesador',
+    hint: 'Fallo interno de ECU, voltaje inestable, conectores/tierras; raro.',
+  },
+  P0700: {
+    description: 'Sistema de control de transmisión — falla (solicita DTCs de TCM)',
+    hint: 'La ECU de motor detecta falla en transmisión; leer códigos de TCM.',
+  },
+  P0715: {
+    description: 'Sensor de velocidad de entrada/turbina — circuito',
+    hint: 'Sensor de velocidad de entrada, cableado, TCM.',
+  },
+  P0720: {
+    description: 'Sensor de velocidad de salida — circuito',
+    hint: 'Sensor de velocidad de salida, cableado, TCM.',
+  },
+  P0730: {
+    description: 'Relación de marcha incorrecta',
+    hint: 'Nivel/estado de ATF, solenoides, desgaste interno de transmisión.',
+  },
+  P0740: {
+    description: 'Solenoide de embrague convertidor de par (TCC) — circuito',
+    hint: 'Solenoide TCC, ATF, cableado, cuerpo de válvulas.',
+  },
+};
+
+function systemForCode(code: string): string {
+  const c = code.charAt(0).toUpperCase();
+  if (c === 'P') return 'Tren motriz (motor/transmisión)';
+  if (c === 'C') return 'Chasis (ABS/frenos/suspensión)';
+  if (c === 'B') return 'Carrocería (airbag, A/C, confort)';
+  if (c === 'U') return 'Red/comunicación entre módulos';
+  return 'Sistema desconocido';
+}
+
+function genericHintForCode(code: string): { description: string; hint: string } {
+  const c = code.toUpperCase();
+  const isGeneric = c.length >= 2 && (c[1] === '0' || c[1] === '2');
+  const prefix = c.substring(0, 3);
+
+  if (c.startsWith('P01'))
+    return {
+      description: 'Falla en medición de aire/combustible (sensores)',
+      hint: 'Revisar sensores MAF/MAP/IAT/O2, admisión y cableado.',
+    };
+  if (c.startsWith('P02'))
+    return {
+      description: 'Falla en circuito de inyectores/combustible',
+      hint: 'Revisar inyectores, presión de combustible y cableado.',
+    };
+  if (c.startsWith('P03'))
+    return {
+      description: 'Falla de encendido o misfire',
+      hint: 'Revisar bujías, bobinas, inyectores y compresión.',
+    };
+  if (c.startsWith('P04'))
+    return {
+      description: 'Falla en control de emisiones auxiliares/EVAP/EGR',
+      hint: 'Revisar EVAP, EGR, válvulas y mangueras.',
+    };
+  if (c.startsWith('P05'))
+    return {
+      description: 'Falla en velocidad/ralentí/controles auxiliares',
+      hint: 'Revisar sensores de velocidad, IAC/cuerpo de aceleración.',
+    };
+  if (c.startsWith('P06'))
+    return {
+      description: 'Falla en ECU/computadora o circuito interno',
+      hint: 'Revisar voltaje, tierras y conectores; posible ECU.',
+    };
+  if (c.startsWith('P07'))
+    return {
+      description: 'Falla en transmisión',
+      hint: 'Revisar ATF, sensores/solenoides de transmisión y TCM.',
+    };
+  if (c.startsWith('U0'))
+    return {
+      description: 'Falla de comunicación entre módulos (CAN/bus)',
+      hint: 'Revisar red CAN, conectores, alimentación de módulos.',
+    };
+  if (c.startsWith('C0'))
+    return {
+      description: 'Falla en chasis/frenos/ABS',
+      hint: 'Revisar sensores ABS, frenos, cableado del chasis.',
+    };
+  if (c.startsWith('B0'))
+    return {
+      description: 'Falla en carrocería/confort/airbag',
+      hint: 'Revisar módulo de carrocería, sensores, cableado.',
+    };
+
+  return {
+    description: isGeneric
+      ? `Código OBD-II genérico ${prefix}x (ver definición específica)`
+      : `Código específico del fabricante ${c} (requiere datos del fabricante)`,
+    hint: isGeneric
+      ? 'Código genérico SAE: el significado exacto depende del subcódigo y del vehículo.'
+      : 'Código del fabricante: usa manual/servicio del vehículo para la definición exacta.',
+  };
+}
+
+export function describeDtc(code: string): DtcInfo {
+  const normalized = code.trim().toUpperCase();
+  const db = DTC_DB[normalized];
+  const generic = genericHintForCode(normalized);
+  const isGeneric =
+    normalized.length >= 2 &&
+    (normalized[1] === '0' ||
+      normalized[1] === '2' ||
+      normalized[1] === '1' ||
+      normalized[1] === '3');
+  return {
+    code: normalized,
+    system: systemForCode(normalized),
+    standard: isGeneric ? 'generic' : 'manufacturer',
+    description: db?.description ?? generic.description,
+    hint: db?.hint ?? generic.hint,
+  };
 }
 
 export function parseVoltage(raw: string): number | null {

@@ -28,6 +28,8 @@ export interface DtcCode {
   code: string;
   status: 'stored' | 'pending' | 'permanent';
   description?: string;
+  /** Generic system/part hint (OBD-II generic, may vary by vehicle). */
+  hint?: string;
 }
 
 export interface ObdSnapshot {

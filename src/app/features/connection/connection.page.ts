@@ -37,6 +37,11 @@ export class ConnectionPage {
   async connect(): Promise<void> {
     this.save();
     await this.obd.connect();
+    // Sync in case auto-detection picked a different bridge URL.
+    const cfg = this.obd.config();
+    this.wsUrl.set(cfg.wsUrl);
+    this.obdHost.set(cfg.obdHost);
+    this.obdPort.set(cfg.obdPort);
   }
 
   async disconnect(): Promise<void> {
